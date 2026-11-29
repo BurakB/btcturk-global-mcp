@@ -1,0 +1,213 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import path from 'node:path';
+import readline from 'node:readline';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { BtcTurkGlobalClient } from '../server/client.mjs';
+import { loadConfig } from '../server/config.mjs';
+import { SlidingWindowRateLimiter } from '../server/rate-limiter.mjs';
+import { createTools } from '../server/tools.mjs';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, '..');
+
+test('MCP stdio server uses compact JSON without redundant structuredContent and preserves stdout purity', async () => {
+  const child = spawn(process.execPath, [path.join(REPO_ROOT, 'server', 'index.mjs')], {
+    cwd: REPO_ROOT,
+    env: {
+      ...process.env,
+      BTCTURK_API_KEY: '',
+      BTCTURK_API_SECRET: '',
+      BTCTURK_DISABLE_KEYCHAIN: 'true',
+      BTCTURK_CREDENTIALS_FILE: path.join(REPO_ROOT, 'test', 'nonexistent-credentials.json')
+    },
+    stdio: ['pipe', 'pipe', 'pipe']
+  });
+
+  const responses = [];
+  const rl = readline.createInterface({ input: child.stdout });
+  rl.on('line', (line) => {
+    const parsed = JSON.parse(line);
+    assert.equal(parsed.jsonrpc, '2.0');
+    responses.push(parsed);
+  });
+
+  function send(obj) {
+    child.stdin.write(`${JSON.stringify(obj)}\n`);
+  }
+
+  async function waitForCount(n) {
+    const deadline = Date.now() + 5000;
+    while (responses.length < n && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    assert.ok(responses.length >= n, `Expected at least ${n} responses, got ${responses.length}`);
+  }
+
+  try {
+    send({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'test-harness', version: '1.0' } }
+    });
+    await waitForCount(1);
+    assert.equal(responses[0].result.protocolVersion, '2025-11-25');
+    assert.equal(responses[0].result.serverInfo.name, 'btcturk-global-mcp');
+
+    send({ jsonrpc: '2.0', method: 'notifications/initialized' });
+    send({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
+    send({ jsonrpc: '2.0', id: 3, method: 'resources/list' });
+    send({ jsonrpc: '2.0', id: 4, method: 'prompts/list' });
+    send({ jsonrpc: '2.0', id: 5, method: 'resources/read', params: { uri: 'btcturk://docs/error-codes' } });
+    send({ jsonrpc: '2.0', id: 6, method: 'prompts/get', params: { name: 'market-overview', arguments: { pairSymbol: 'BTCUSDT' } } });
+    send({ jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'btcturk_account_status', arguments: { checkServerTime: false } } });
+    send({
+      jsonrpc: '2.0',
+      id: 8,
+      method: 'tools/call',
+      params: {
+        name: 'btcturk_create_crypto_withdrawal',
+        arguments: {
+          asset: 'TRC20USDT',
+          amount: '10',
+          address: 'TXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX'
+        }
+      }
+    });
+
+    await waitForCount(8);
+
+    const toolsList = responses.find((r) => r.id === 2).result.tools;
+    assert.equal(toolsList.length, 29);
+    assert.ok(toolsList.every((t) => t.annotations && typeof t.annotations.readOnlyHint === 'boolean'));
+
+    const resourcesList = responses.find((r) => r.id === 3).result.resources;
+    assert.equal(resourcesList.length, 3);
+
+    const promptsList = responses.find((r) => r.id === 4).result.prompts;
+    assert.equal(promptsList.length, 4);
+
+    const errorDoc = responses.find((r) => r.id === 5).result.contents[0].text;
+    assert.match(errorDoc, /DUPLICATE_CLIENT_ORDER_ID/);
+
+    const promptRes = responses.find((r) => r.id === 6).result;
+    assert.match(promptRes.messages[0].content.text, /BTCUSDT/);
+
+    const statusRes = responses.find((r) => r.id === 7).result;
+    assert.equal(statusRes.isError, false);
+    assert.equal('structuredContent' in statusRes, false);
+    assert.equal(statusRes.content[0].text.includes('\n'), false, 'Tool output must be compact JSON');
+    const parsedStatus = JSON.parse(statusRes.content[0].text);
+    assert.equal(parsedStatus.configured, false);
+    assert.equal(parsedStatus.allowWithdrawals, false);
+
+    const withdrawRes = responses.find((r) => r.id === 8).result;
+    assert.equal(withdrawRes.isError, true);
+    assert.match(withdrawRes.content[0].text, /BTCTURK_ALLOW_WITHDRAWALS/);
+  } finally {
+    rl.close();
+    child.stdin.end();
+    child.kill();
+  }
+});
+
+test('Tools enforce BTCTURK_MAX_ORDER_NOTIONAL, compute live market fill estimate, and support summaryOnly exchangeinfo', async () => {
+  const config = loadConfig({
+    BTCTURK_API_KEY: 'pk_test',
+    BTCTURK_API_SECRET: Buffer.from('sec_test').toString('base64'),
+    BTCTURK_MAX_ORDER_NOTIONAL: 'USDT:100,TRY:3500',
+    BTCTURK_DISABLE_KEYCHAIN: 'true',
+    BTCTURK_CREDENTIALS_FILE: '/nonexistent'
+  });
+
+  let orderPostAttempted = false;
+  const client = new BtcTurkGlobalClient({
+    config,
+    rateLimiter: new SlidingWindowRateLimiter({ minSpacingMs: 0 }),
+    fetchImpl: async (url, init) => {
+      if (url.includes('/api/v2/server/exchangeinfo')) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            code: 0,
+            data: {
+              timeZone: 'UTC',
+              serverTime: 1735866257711,
+              symbols: [
+                {
+                  name: 'BTCUSDT',
+                  status: 'TRADING',
+                  numerator: 'BTC',
+                  denominator: 'USDT',
+                  numeratorScale: 8,
+                  denominatorScale: 0,
+                  orderMethods: ['MARKET', 'LIMIT'],
+                  filters: [{ filterType: 'PRICE_FILTER', minPrice: '50000', maxPrice: '150000', minExchangeValue: '10' }]
+                }
+              ],
+              currencies: [{ symbol: 'BTC' }, { symbol: 'USDT' }]
+            }
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/api/v2/orderbook')) {
+        return new Response(
+          JSON.stringify({
+            success: true,
+            code: 0,
+            data: {
+              bids: [['80000', '1']],
+              asks: [['80100', '1']]
+            }
+          }),
+          { status: 200 }
+        );
+      }
+      if (url.includes('/api/v1/order') && init.method === 'POST') {
+        orderPostAttempted = true;
+        return new Response(JSON.stringify({ success: true, code: 0, data: { id: 55 } }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ success: true, code: 0, data: [] }), { status: 200 });
+    }
+  });
+
+  const tools = createTools({ client, config });
+
+  const summary = await tools.callTool('btcturk_get_exchange_info', { summaryOnly: true });
+  assert.equal(summary.data.currencies, undefined);
+  assert.equal(summary.data.symbols[0].minExchangeValue, '10');
+
+  const val = await tools.callTool('btcturk_validate_order', {
+    pairSymbol: 'BTCUSDT',
+    orderType: 'sell',
+    orderMethod: 'market',
+    quantity: '0.002'
+  });
+  assert.equal(val.marketEstimate.estimatedQuoteAmount, '160');
+  assert.equal(val.notionalCap.withinLimit, false);
+  assert.ok(val.warnings.some((w) => w.includes('BTCTURK_MAX_ORDER_NOTIONAL')));
+
+  await assert.rejects(
+    () =>
+      tools.callTool('btcturk_submit_order', {
+        pairSymbol: 'BTCUSDT',
+        orderType: 'sell',
+        orderMethod: 'market',
+        quantity: '0.002'
+      }),
+    (err) => err.status === 403 && err.source === 'local'
+  );
+  assert.equal(orderPostAttempted, false);
+
+  const okRes = await tools.callTool('btcturk_submit_order', {
+    pairSymbol: 'BTCUSDT',
+    orderType: 'buy',
+    orderMethod: 'market',
+    quantity: '50'
+  });
+  assert.equal(orderPostAttempted, true);
+  assert.equal(okRes.success, true);
+});

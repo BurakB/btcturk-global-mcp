@@ -1,0 +1,76 @@
+{
+  "manifest_version": "0.3",
+  "name": "btcturk-global",
+  "display_name": "BtcTurk Global Trading",
+  "version": "0.9.0",
+  "description": "Unofficial community plugin to trade spot markets, inspect order books, manage orders and balances, and stream realtime WebSocket events on BtcTurk Global.",
+  "author": {
+    "name": "BurakB",
+    "url": "https://github.com/BurakB"
+  },
+  "homepage": "https://github.com/BurakB/btcturk-global-mcp",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/BurakB/btcturk-global-mcp.git"
+  },
+  "license": "MIT",
+  "icon": "assets/logo.png",
+  "compatibility": {
+    "platforms": ["darwin", "win32", "linux"],
+    "runtimes": {
+      "node": ">=20.0.0"
+    }
+  },
+  "server": {
+    "type": "node",
+    "entry_point": "server/index.mjs",
+    "mcp_config": {
+      "command": "node",
+      "args": ["${__dirname}/server/index.mjs"],
+      "env": {
+        "BTCTURK_API_KEY": "${user_config.api_key}",
+        "BTCTURK_API_SECRET": "${user_config.api_secret}",
+        "BTCTURK_ALLOW_TRADING": "${user_config.allow_trading}",
+        "BTCTURK_ALLOW_WITHDRAWALS": "${user_config.allow_withdrawals}",
+        "BTCTURK_MAX_ORDER_NOTIONAL": "${user_config.max_order_notional}"
+      }
+    }
+  },
+  "user_config": {
+    "api_key": {
+      "type": "string",
+      "title": "BtcTurk Global API Public Key",
+      "description": "Public key (X-PCK) from https://global.btcturk.com/account/api-access. Optional for public market data.",
+      "required": false,
+      "sensitive": false
+    },
+    "api_secret": {
+      "type": "string",
+      "title": "BtcTurk Global API Secret",
+      "description": "Base64-encoded private key used for HMAC-SHA256 signing.",
+      "required": false,
+      "sensitive": true
+    },
+    "allow_trading": {
+      "type": "boolean",
+      "title": "Enable Spot Trading",
+      "description": "Allow submitting and cancelling spot orders.",
+      "default": true,
+      "required": false
+    },
+    "allow_withdrawals": {
+      "type": "boolean",
+      "title": "Enable Crypto Withdrawals",
+      "description": "Disabled by default for safety. Withdrawals still require 1-hour e-mail confirmation.",
+      "default": false,
+      "required": false
+    },
+    "max_order_notional": {
+      "type": "string",
+      "title": "Max Order Notional Cap (Optional)",
+      "description": "Server-side per-order notional cap, e.g. 100 or USDT:100,TRY:3500. Leave blank for uncapped.",
+      "required": false,
+      "sensitive": false
+    }
+  }
+}

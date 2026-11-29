@@ -1,0 +1,32 @@
+services:
+  mcp:
+    build:
+      context: .
+      target: runtime
+    image: btcturk-global-mcp:latest
+    stdin_open: true
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid
+    environment:
+      BTCTURK_API_KEY: ${BTCTURK_API_KEY:-}
+      BTCTURK_API_SECRET: ${BTCTURK_API_SECRET:-}
+      BTCTURK_ALLOW_TRADING: ${BTCTURK_ALLOW_TRADING:-true}
+      BTCTURK_ALLOW_WITHDRAWALS: ${BTCTURK_ALLOW_WITHDRAWALS:-false}
+      BTCTURK_MAX_ORDER_NOTIONAL: ${BTCTURK_MAX_ORDER_NOTIONAL:-}
+      BTCTURK_NONCE_MS: ${BTCTURK_NONCE_MS:-}
+      BTCTURK_DISABLE_KEYCHAIN: "true"
+
+  test:
+    build:
+      context: .
+      target: test
+    image: btcturk-global-mcp:test
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid
+    environment:
+      RUN_LIVE_SMOKE: ${RUN_LIVE_SMOKE:-0}
+      BTCTURK_DISABLE_KEYCHAIN: "true"
+    profiles:
+      - test

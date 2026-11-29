@@ -1,0 +1,16 @@
+{
+  "name": "btcturk-global-marketplace",
+  "owner": {
+    "name": "BurakB"
+  },
+  "metadata": {
+    "description": "Unofficial community BtcTurk Global spot trading, market data, and WebSocket MCP plugin for Claude Code and Claude Cowork."
+  },
+  "plugins": [
+    {
+      "name": "btcturk-global",
+      "source": "./",
+      "description": "Trade spot markets, inspect order books, manage orders and balances, and stream realtime WebSocket events on BtcTurk Global."
+    }
+  ]
+}

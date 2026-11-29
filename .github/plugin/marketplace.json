@@ -1,0 +1,16 @@
+{
+  "name": "btcturk-global-marketplace",
+  "owner": {
+    "name": "BurakB"
+  },
+  "metadata": {
+    "description": "BtcTurk Global spot trading and market data plugin for GitHub Copilot and VS Code."
+  },
+  "plugins": [
+    {
+      "name": "btcturk-global",
+      "source": "./",
+      "description": "Trade spot markets, inspect order books, manage orders and balances, and stream realtime WebSocket events on BtcTurk Global."
+    }
+  ]
+}

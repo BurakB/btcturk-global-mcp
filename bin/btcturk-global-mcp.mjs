@@ -1,0 +1,38 @@
+#!/usr/bin/env node
+import { startServer } from '../server/index.mjs';
+
+const args = process.argv.slice(2);
+
+if (args.includes('--version') || args.includes('-v')) {
+  process.stdout.write('btcturk-global-mcp 0.9.0\n');
+  process.exit(0);
+}
+
+if (args.includes('--help') || args.includes('-h')) {
+  process.stdout.write(
+    [
+      'btcturk-global-mcp — BtcTurk Global API MCP Server (stdio JSON-RPC 2.0)',
+      '',
+      'Usage:',
+      '  btcturk-global-mcp             Start the MCP stdio server',
+      '  btcturk-global-mcp --version   Print version',
+      '  btcturk-global-mcp --help      Show help',
+      '',
+      'Environment variables:',
+      '  BTCTURK_API_KEY               BtcTurk Global API public key (X-PCK)',
+      '  BTCTURK_API_SECRET            BtcTurk Global API private key (Base64 HMAC secret)',
+      '  BTCTURK_ALLOW_TRADING         "true" (default) or "false"',
+      '  BTCTURK_ALLOW_WITHDRAWALS     "false" (default) or "true"',
+      '  BTCTURK_MAX_ORDER_NOTIONAL    Optional per-order cap (e.g. "100" or "USDT:100,TRY:3500")',
+      '  BTCTURK_NONCE_MS              Optional X-Nonce window in ms (default 5000, max 60000)',
+      '  BTCTURK_CREDENTIALS_FILE      Optional path to JSON credentials file',
+      '',
+      'Setup helper:',
+      '  node ./bin/install.mjs --target <platform> --configure',
+      ''
+    ].join('\n')
+  );
+  process.exit(0);
+}
+
+startServer();

@@ -1,0 +1,83 @@
+{
+  "name": "btcturk-global-mcp",
+  "version": "0.9.0",
+  "description": "Unofficial community universal cross-platform AI agent plugin and zero-dependency MCP server for trading and market data on the BtcTurk Global API.",
+  "author": {
+    "name": "BurakB",
+    "url": "https://github.com/BurakB"
+  },
+  "homepage": "https://github.com/BurakB/btcturk-global-mcp#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/BurakB/btcturk-global-mcp.git"
+  },
+  "bugs": {
+    "url": "https://github.com/BurakB/btcturk-global-mcp/issues"
+  },
+  "type": "module",
+  "main": "./server/index.mjs",
+  "bin": {
+    "btcturk-global-mcp": "./bin/btcturk-global-mcp.mjs",
+    "btcturk-global-install": "./bin/install.mjs"
+  },
+  "scripts": {
+    "start": "node ./server/index.mjs",
+    "test": "BTCTURK_DISABLE_KEYCHAIN=true node --test test/*.test.mjs",
+    "pack:mcpb": "node ./scripts/pack-mcpb.mjs",
+    "install:agent": "node ./bin/install.mjs",
+    "smoke": "node ./scripts/smoke-live.mjs",
+    "docker:build": "docker build --target runtime -t btcturk-global-mcp:latest .",
+    "docker:test": "sh ./scripts/docker-test.sh",
+    "docker:smoke": "sh ./scripts/docker-test.sh --live",
+    "verify": "npm test && npm run pack:mcpb"
+  },
+  "keywords": [
+    "btcturk",
+    "btcturk-global",
+    "crypto",
+    "trading",
+    "mcp",
+    "agent-plugin",
+    "claude-cowork",
+    "claude-code",
+    "gemini",
+    "cursor",
+    "copilot",
+    "codex"
+  ],
+  "license": "MIT",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "files": [
+    "AGENTS.md",
+    "CLAUDE.md",
+    "GEMINI.md",
+    "INSTALL.md",
+    "INSTALL_TR.md",
+    "LICENSE",
+    "README.md",
+    "SECURITY.md",
+    "docs/",
+    "plugin.json",
+    "mcp.json",
+    "mcp_config.json",
+    ".mcp.json",
+    "gemini-extension.json",
+    "manifest.json",
+    ".claude-plugin/",
+    ".cursor-plugin/",
+    ".cursor/",
+    ".github/plugin/",
+    ".vscode/",
+    ".codex-plugin/",
+    "agents/",
+    "assets/",
+    "bin/",
+    "commands/",
+    "rules/",
+    "scripts/",
+    "server/",
+    "skills/"
+  ]
+}

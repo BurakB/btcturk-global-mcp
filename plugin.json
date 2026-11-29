@@ -1,0 +1,31 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "btcturk-global",
+  "displayName": "BtcTurk Global Trading",
+  "version": "0.9.0",
+  "description": "Unofficial community plugin to trade spot markets, inspect order books, manage orders and balances, and stream WebSocket market/account events on BtcTurk Global.",
+  "author": {
+    "name": "BurakB",
+    "url": "https://github.com/BurakB"
+  },
+  "homepage": "https://github.com/BurakB/btcturk-global-mcp",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/BurakB/btcturk-global-mcp.git"
+  },
+  "license": "MIT",
+  "keywords": [
+    "btcturk",
+    "btcturk-global",
+    "crypto",
+    "trading",
+    "spot",
+    "mcp"
+  ],
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Check my BtcTurk Global account status, balances, and open orders",
+    "Show the BTCUSDT ticker, order book spread, and pair trading limits",
+    "Validate and dry-run a limit buy order on BTCUSDT before placing it"
+  ]
+}

@@ -1,0 +1,45 @@
+{
+  "$schema": "https://raw.githubusercontent.com/google-gemini/gemini-cli/main/packages/cli/schemas/gemini-extension.json",
+  "name": "btcturk-global",
+  "version": "0.9.0",
+  "description": "Unofficial community BtcTurk Global spot trading, market data, order management, and WebSocket integration via MCP.",
+  "contextFileName": "GEMINI.md",
+  "settings": [
+    {
+      "name": "BtcTurk Global API Public Key",
+      "description": "Public API key (X-PCK) from https://global.btcturk.com/account/api-access. Leave blank for public market data only.",
+      "envVar": "BTCTURK_API_KEY",
+      "sensitive": false
+    },
+    {
+      "name": "BtcTurk Global API Secret",
+      "description": "Base64-encoded private API secret for Authentication V1 HMAC-SHA256 signing.",
+      "envVar": "BTCTURK_API_SECRET",
+      "sensitive": true
+    },
+    {
+      "name": "Allow Trading",
+      "description": "Set to true to allow placing and cancelling orders, or false for read-only mode.",
+      "envVar": "BTCTURK_ALLOW_TRADING",
+      "sensitive": false
+    },
+    {
+      "name": "Allow Crypto Withdrawals",
+      "description": "Keep false unless you explicitly want the agent to initiate crypto withdrawals (still requires e-mail confirmation within 1 hour).",
+      "envVar": "BTCTURK_ALLOW_WITHDRAWALS",
+      "sensitive": false
+    },
+    {
+      "name": "Max Order Notional Cap",
+      "description": "Optional server-side notional cap per order (e.g. 100 or USDT:100,TRY:3500).",
+      "envVar": "BTCTURK_MAX_ORDER_NOTIONAL",
+      "sensitive": false
+    }
+  ],
+  "mcpServers": {
+    "btcturk-global": {
+      "command": "node",
+      "args": ["${extensionPath}/server/index.mjs"]
+    }
+  }
+}

@@ -1,0 +1,1416 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    try {
+      document.querySelector('meta[name="color-scheme"]').content = localStorage.getItem("color-scheme") ?? "light dark";
+    } catch {}
+  </script>
+  <title>BtcTurk Global Agent Plugin — Setup Guide</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: light-dark(#F7F6F2, #0B121D);
+      --surface: light-dark(#FFFFFF, #121B2B);
+      --surface-alt: light-dark(#EFECE4, #172236);
+      --ink: light-dark(#11161E, #EEF2F6);
+      --ink-muted: light-dark(#4B5563, #A3B1C6);
+      --border: light-dark(#D8D3C8, #26344B);
+      --accent: light-dark(#0B7A96, #38D9F5);
+      --accent-ink: light-dark(#FFFFFF, #07131D);
+      --accent-soft: light-dark(#E2F4F8, #122E3D);
+      --warn-bg: light-dark(#FEF3C7, #2A200C);
+      --warn-border: light-dark(#B45309, #D97706);
+      --warn-ink: light-dark(#78350F, #FDE68A);
+      --code-bg: light-dark(#141B26, #070C14);
+      --code-ink: #EEF2F6;
+      --mono: ui-monospace, "SFMono-Regular", Menlo, Monaco, Consolas, monospace;
+      --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      accent-color: var(--accent);
+      caret-color: var(--accent);
+      scrollbar-color: var(--border) var(--bg);
+      scrollbar-width: auto;
+    }
+
+    :root:has(> head > meta[name="color-scheme"][content="dark"]) {
+      color-scheme: dark;
+    }
+
+    :root:has(> head > meta[name="color-scheme"][content="light"]) {
+      color-scheme: light;
+    }
+
+    *,
+    *::before,
+    *::after {
+      box-sizing: border-box;
+    }
+
+    ::selection {
+      background-color: var(--accent);
+      color: var(--accent-ink);
+    }
+
+    html {
+      scroll-behavior: smooth;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      html {
+        scroll-behavior: auto;
+      }
+    }
+
+    body {
+      margin: 0;
+      font-family: var(--sans);
+      font-size: 1rem;
+      line-height: 1.6;
+      color: var(--ink);
+      background-color: var(--bg);
+    }
+
+    a {
+      color: var(--accent);
+      text-decoration-thickness: 1.5px;
+      text-underline-offset: 3px;
+    }
+
+    a:hover {
+      text-decoration-thickness: 2px;
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    .skip-link {
+      position: absolute;
+      inset-block-start: -100%;
+      inset-inline-start: 1rem;
+      z-index: 50;
+      padding: 0.625rem 1rem;
+      background-color: var(--accent);
+      color: var(--accent-ink);
+      font-weight: 600;
+      border-radius: 4px;
+      text-decoration: none;
+    }
+
+    .skip-link:focus {
+      inset-block-start: 0.75rem;
+    }
+
+    /* Top bar */
+    .topbar {
+      position: sticky;
+      inset-block-start: 0;
+      z-index: 30;
+      background-color: var(--bg);
+      border-block-end: 1px solid var(--border);
+    }
+
+    .topbar-inner {
+      max-inline-size: 76rem;
+      margin-inline: auto;
+      padding: 0.75rem 1.25rem;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 0.625rem;
+      font-weight: 650;
+      font-size: 1rem;
+      color: var(--ink);
+      text-decoration: none;
+    }
+
+    .brand-mark {
+      inline-size: 28px;
+      block-size: 28px;
+      flex-shrink: 0;
+    }
+
+    .controls-group {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+    }
+
+    .btn-control,
+    .lang-btn {
+      font-family: var(--sans);
+      font-size: 0.875rem;
+      font-weight: 600;
+      line-height: 1.2;
+      padding: 0.45rem 0.75rem;
+      border-radius: 6px;
+      border: 1px solid var(--border);
+      background-color: var(--surface);
+      color: var(--ink);
+      cursor: pointer;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .btn-control,
+      .lang-btn,
+      .platform-pill,
+      .copy-btn {
+        transition: background-color 0.15s, border-color 0.15s, color 0.15s;
+      }
+    }
+
+    .btn-control:hover,
+    .lang-btn:hover {
+      background-color: var(--surface-alt);
+    }
+
+    .lang-switch {
+      display: inline-flex;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      overflow: hidden;
+      background-color: var(--surface);
+    }
+
+    .lang-btn {
+      border: 0;
+      border-radius: 0;
+    }
+
+    .lang-btn[aria-pressed="true"] {
+      background-color: var(--accent);
+      color: var(--accent-ink);
+    }
+
+    /* Dark mode toggle text visibility without JS lag */
+    [data-theme-label="to-light"] {
+      display: none;
+    }
+
+    @media (prefers-color-scheme: dark) {
+      :root:not(:has(> head > meta[name="color-scheme"][content="light"])) [data-theme-label="to-dark"] {
+        display: none;
+      }
+      :root:not(:has(> head > meta[name="color-scheme"][content="light"])) [data-theme-label="to-light"] {
+        display: inline;
+      }
+    }
+
+    :root:has(> head > meta[name="color-scheme"][content="dark"]) [data-theme-label="to-dark"] {
+      display: none;
+    }
+    :root:has(> head > meta[name="color-scheme"][content="dark"]) [data-theme-label="to-light"] {
+      display: inline;
+    }
+
+    /* Page layout */
+    .shell {
+      max-inline-size: 76rem;
+      margin-inline: auto;
+      padding: 2rem 1.25rem 4rem;
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 2.5rem;
+    }
+
+    @media (min-width: 64rem) {
+      .shell {
+        grid-template-columns: 15rem minmax(0, 1fr);
+        align-items: start;
+      }
+    }
+
+    .toc {
+      border-block-end: 1px solid var(--border);
+      padding-block-end: 1rem;
+    }
+
+    @media (min-width: 64rem) {
+      .toc {
+        position: sticky;
+        inset-block-start: 4.5rem;
+        border-block-end: 0;
+        border-inline-end: 1px solid var(--border);
+        padding-inline-end: 1.25rem;
+        padding-block-end: 0;
+      }
+    }
+
+    .toc-title {
+      font-size: 0.875rem;
+      font-weight: 650;
+      color: var(--ink-muted);
+      margin: 0 0 0.625rem;
+    }
+
+    .toc ol {
+      list-style: none;
+      padding: 0;
+      margin: 0;
+      display: grid;
+      gap: 0.35rem;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .toc a {
+      display: block;
+      padding: 0.25rem 0;
+      font-size: 0.9375rem;
+      color: var(--ink);
+      text-decoration: none;
+    }
+
+    .toc a:hover {
+      color: var(--accent);
+      text-decoration: underline;
+    }
+
+    main {
+      max-inline-size: 56rem;
+      min-inline-size: 0;
+    }
+
+    .intro {
+      padding-block-end: 1.75rem;
+      border-block-end: 1px solid var(--border);
+    }
+
+    h1 {
+      margin: 0 0 0.5rem;
+      font-size: clamp(1.75rem, 3vw, 2.35rem);
+      line-height: 1.2;
+      font-weight: 700;
+    }
+
+    .lead {
+      margin: 0 0 1rem;
+      font-size: 1.0625rem;
+      color: var(--ink-muted);
+      max-inline-size: 46rem;
+    }
+
+    .meta-line {
+      margin: 0;
+      font-size: 0.875rem;
+      color: var(--ink-muted);
+    }
+
+    .section {
+      padding-block: 2rem;
+      border-block-end: 1px solid var(--border);
+    }
+
+    .section:last-of-type {
+      border-block-end: 0;
+    }
+
+    h2 {
+      margin: 0 0 0.75rem;
+      font-size: 1.375rem;
+      line-height: 1.3;
+      font-weight: 650;
+      font-variant-numeric: tabular-nums;
+    }
+
+    h3 {
+      margin: 1.25rem 0 0.5rem;
+      font-size: 1.0625rem;
+      font-weight: 650;
+    }
+
+    p {
+      margin: 0 0 0.875rem;
+    }
+
+    ul,
+    ol {
+      margin: 0 0 1rem;
+      padding-inline-start: 1.25rem;
+    }
+
+    li + li {
+      margin-block-start: 0.35rem;
+    }
+
+    code {
+      font-family: var(--mono);
+      font-size: 0.875em;
+      background-color: var(--surface-alt);
+      padding: 0.1em 0.35em;
+      border-radius: 4px;
+    }
+
+    .callout {
+      margin: 1rem 0;
+      padding: 0.875rem 1rem;
+      border-inline-start: 3px solid var(--accent);
+      background-color: var(--accent-soft);
+      border-radius: 0 6px 6px 0;
+    }
+
+    .callout-warn {
+      border-inline-start-color: var(--warn-border);
+      background-color: var(--warn-bg);
+      color: var(--warn-ink);
+    }
+
+    .callout p:last-child {
+      margin-block-end: 0;
+    }
+
+    /* Interactive Configurator */
+    .builder-panel {
+      background-color: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 1.25rem;
+      margin-block-start: 1rem;
+    }
+
+    fieldset {
+      border: 0;
+      margin: 0 0 1.25rem;
+      padding: 0;
+    }
+
+    legend {
+      font-weight: 650;
+      font-size: 0.9375rem;
+      margin-block-end: 0.625rem;
+      padding: 0;
+    }
+
+    .platform-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(11.5rem, 1fr));
+      gap: 0.5rem;
+    }
+
+    .platform-pill {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0.5rem 0.75rem;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background-color: var(--bg);
+      cursor: pointer;
+      font-size: 0.9375rem;
+      font-weight: 500;
+    }
+
+    .platform-pill:hover {
+      background-color: var(--surface-alt);
+    }
+
+    .platform-pill:has(:checked) {
+      border-color: var(--accent);
+      background-color: var(--accent-soft);
+      font-weight: 650;
+    }
+
+    .platform-pill input {
+      margin: 0;
+      inline-size: 1rem;
+      block-size: 1rem;
+      flex-shrink: 0;
+    }
+
+    .fields-row {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr);
+      gap: 1rem;
+      margin-block-end: 1rem;
+    }
+
+    @media (min-width: 42rem) {
+      .fields-row {
+        grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+      }
+    }
+
+    .field label {
+      display: block;
+      font-size: 0.875rem;
+      font-weight: 600;
+      margin-block-end: 0.35rem;
+    }
+
+    .field input[type="text"] {
+      inline-size: 100%;
+      font-family: var(--mono);
+      font-size: max(1rem, 16px);
+      line-height: 1.4;
+      padding: 0.5rem 0.65rem;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background-color: var(--bg);
+      color: var(--ink);
+    }
+
+    .field-help {
+      margin: 0.3rem 0 0;
+      font-size: 0.8125rem;
+      color: var(--ink-muted);
+    }
+
+    .checks-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 1rem;
+      margin-block-end: 1.25rem;
+    }
+
+    .check-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      font-size: 0.9375rem;
+      cursor: pointer;
+    }
+
+    .check-label input {
+      inline-size: 1.05rem;
+      block-size: 1.05rem;
+      margin: 0;
+    }
+
+    /* Code blocks */
+    .cmd-block {
+      margin-block-start: 1rem;
+    }
+
+    .cmd-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      margin-block-end: 0.35rem;
+    }
+
+    .cmd-label {
+      font-size: 0.875rem;
+      font-weight: 650;
+      color: var(--ink);
+    }
+
+    .copy-btn {
+      font-family: var(--sans);
+      font-size: 0.8125rem;
+      font-weight: 600;
+      padding: 0.3rem 0.65rem;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      background-color: var(--surface-alt);
+      color: var(--ink);
+      cursor: pointer;
+    }
+
+    .copy-btn:hover {
+      border-color: var(--accent);
+    }
+
+    pre {
+      margin: 0;
+      padding: 0.875rem 1rem;
+      border-radius: 6px;
+      background-color: var(--code-bg);
+      color: var(--code-ink);
+      overflow-x: auto;
+      font-family: var(--mono);
+      font-size: 0.875rem;
+      line-height: 1.5;
+    }
+
+    pre code {
+      background: transparent;
+      padding: 0;
+      font-size: inherit;
+      color: inherit;
+    }
+
+    /* Responsive tables (per modern-web-guidance/responsive-table) */
+    .table-wrapper {
+      overflow: auto;
+      max-inline-size: 100%;
+      max-block-size: min(520px, 80vh);
+      container-type: inline-size;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background-color: var(--surface);
+      margin-block: 1rem;
+    }
+
+    .table-wrapper table {
+      inline-size: 100%;
+      border-collapse: separate;
+      border-spacing: 0;
+      text-align: start;
+      font-size: 0.9375rem;
+    }
+
+    .table-wrapper caption {
+      text-align: start;
+      padding: 0.65rem 0.85rem;
+      font-weight: 650;
+      border-block-end: 1px solid var(--border);
+      background-color: var(--surface-alt);
+    }
+
+    .table-wrapper th,
+    .table-wrapper td {
+      padding: 0.65rem 0.85rem;
+      border-block-end: 1px solid var(--border);
+      vertical-align: top;
+    }
+
+    .table-wrapper thead {
+      position: sticky;
+      inset-block-start: 0;
+      z-index: 2;
+      background-color: var(--surface-alt);
+    }
+
+    .table-wrapper tbody th {
+      position: sticky;
+      inset-inline-start: 0;
+      z-index: 1;
+      background-color: var(--surface);
+      font-weight: 650;
+      text-align: start;
+    }
+
+    .table-wrapper tbody tr:last-child th,
+    .table-wrapper tbody tr:last-child td {
+      border-block-end: 0;
+    }
+
+    #perm-table {
+      --label-2: "Endpoints";
+      --label-3: "Required For";
+    }
+
+    #status-table {
+      --label-2: "Verification Status";
+      --label-3: "Notes";
+    }
+
+    @container (width < 600px) {
+      .table-wrapper table,
+      .table-wrapper thead,
+      .table-wrapper tbody,
+      .table-wrapper tr,
+      .table-wrapper th,
+      .table-wrapper td {
+        display: block;
+      }
+
+      .table-wrapper thead {
+        display: none;
+      }
+
+      .table-wrapper tbody tr {
+        border-block-end: 2px solid var(--border);
+        padding-block-end: 0.5rem;
+      }
+
+      .table-wrapper tbody tr:last-child {
+        border-block-end: 0;
+      }
+
+      .table-wrapper tbody th {
+        position: sticky;
+        inset-block-start: 0;
+        z-index: 2;
+        background-color: var(--surface-alt);
+        border-block-end: 1px solid var(--border);
+      }
+
+      .table-wrapper td {
+        border-block-end: 0;
+        padding-block: 0.4rem;
+      }
+
+      .table-wrapper td:nth-child(2)::before {
+        content: var(--label-2) ": ";
+        font-weight: 650;
+      }
+
+      .table-wrapper td:nth-child(3)::before {
+        content: var(--label-3) ": ";
+        font-weight: 650;
+      }
+    }
+
+    /* Accordions (per modern-web-guidance/accordion) */
+    .accordion {
+      display: grid;
+      gap: 0.625rem;
+      margin-block-start: 1rem;
+    }
+
+    .accordion details {
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background-color: var(--surface);
+    }
+
+    .accordion summary {
+      list-style: none;
+      display: flex;
+      align-items: center;
+      gap: 0.5ch;
+      padding: 0.75rem 1rem;
+      font-weight: 650;
+      cursor: pointer;
+    }
+
+    .accordion summary::-webkit-details-marker {
+      display: none;
+    }
+
+    .accordion summary:hover {
+      background-color: var(--surface-alt);
+    }
+
+    .accordion summary::before {
+      content: "";
+      inline-size: 1em;
+      block-size: 1em;
+      flex-shrink: 0;
+      background-color: currentColor;
+      mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round' d='M4 6l4 4 4-4'/%3E%3C/svg%3E") no-repeat center / contain;
+      rotate: -90deg;
+    }
+
+    .accordion details[open] > summary::before {
+      rotate: 0deg;
+    }
+
+    .accordion details::details-content {
+      interpolate-size: allow-keywords;
+      overflow: clip;
+      contain: layout;
+    }
+
+    .accordion details:not([open])::details-content {
+      block-size: 0;
+    }
+
+    .accordion-body {
+      padding: 0 1rem 0.9rem;
+      border-block-start: 1px solid var(--border);
+      padding-block-start: 0.75rem;
+    }
+
+    .accordion-body p:last-child,
+    .accordion-body ul:last-child {
+      margin-block-end: 0;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .accordion summary::before {
+        transition: rotate 0.2s;
+      }
+      .accordion details::details-content {
+        transition: block-size 0.25s ease-in-out, content-visibility 0.25s ease-in-out, display 0.25s ease-in-out;
+        transition-behavior: allow-discrete;
+      }
+    }
+
+    .sr-only {
+      position: absolute;
+      inline-size: 1px;
+      block-size: 1px;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
+    }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main" data-i18n="skipLink">Skip to setup guide</a>
+
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a class="brand" href="#top">
+        <svg class="brand-mark" viewBox="0 0 128 128" width="28" height="28" aria-hidden="true">
+          <rect x="8" y="8" width="112" height="112" rx="22" fill="#0B1628" stroke="#22D3EE" stroke-width="5"/>
+          <path d="M40 36h27c11 0 18 5.5 18 14 0 5.5-3 9.7-8.2 11.7 6.8 1.8 10.7 6.7 10.7 13.5 0 9.6-7.6 15.8-19.5 15.8H40V36zm11.5 22.5H65c5.4 0 8.5-2.5 8.5-6.7 0-4.3-3.1-6.6-8.5-6.6H51.5v13.3zm0 23.3h15.2c5.9 0 9.3-2.7 9.3-7.3 0-4.7-3.4-7.2-9.3-7.2H51.5v14.5z" fill="#F8FAFC"/>
+          <circle cx="94" cy="36" r="7" fill="#22D3EE"/>
+        </svg>
+        <span data-i18n="brandTitle">BtcTurk Global Agent Plugin</span>
+      </a>
+
+      <div class="controls-group">
+        <div class="lang-switch" role="group" aria-label="Language">
+          <button type="button" class="lang-btn" id="lang-en" aria-pressed="true">EN</button>
+          <button type="button" class="lang-btn" id="lang-tr" aria-pressed="false">TR</button>
+        </div>
+        <button type="button" class="btn-control" id="theme-toggle">
+          <span data-theme-label="to-dark" data-i18n="themeToDark">Dark mode</span>
+          <span data-theme-label="to-light" data-i18n="themeToLight">Light mode</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <div class="shell" id="top">
+    <nav class="toc" aria-label="Setup steps">
+      <p class="toc-title" data-i18n="tocTitle">Setup Steps</p>
+      <ol>
+        <li><a href="#step-prereq" data-i18n="toc1">1. Prerequisites</a></li>
+        <li><a href="#step-apikey" data-i18n="toc2">2. API Key &amp; Permissions</a></li>
+        <li><a href="#step-builder" data-i18n="toc3">3. Platform Installer Builder</a></li>
+        <li><a href="#step-verify" data-i18n="toc4">4. Verify &amp; First Prompt</a></li>
+        <li><a href="#step-rules" data-i18n="toc5">5. Rules &amp; Troubleshooting</a></li>
+      </ol>
+    </nav>
+
+    <main id="main">
+      <section class="intro">
+        <h1 data-i18n="pageHeading">Install &amp; Trade on BtcTurk Global</h1>
+        <p class="lead" data-i18n="pageLead">
+          Zero-dependency MCP server and cross-platform plugin built strictly from the BtcTurk Global API documentation. Works for public market data without keys, or full spot trading with OS keychain protection.
+        </p>
+        <p class="meta-line" data-i18n="unofficialNote">
+          Unofficial community open-source project — not affiliated with or endorsed by BtcTurk.
+        </p>
+        <p class="meta-line">
+          <span data-i18n="docTruth">Authoritative API docs:</span>
+          <a href="https://global.btcturk.com/apidoc/llms-full.txt" target="_blank" rel="noopener">llms-full.txt</a>
+          ·
+          <a href="https://github.com/BurakB/btcturk-global-mcp" target="_blank" rel="noopener">GitHub</a>
+          ·
+          <a href="../INSTALL.md">INSTALL.md</a>
+          ·
+          <a href="../INSTALL_TR.md">INSTALL_TR.md</a>
+        </p>
+      </section>
+
+      <section class="section" id="step-prereq">
+        <h2 data-i18n="s1Heading">1. Prerequisites</h2>
+        <ul>
+          <li data-i18n="s1Item1">Node.js 20.0.0 or newer (uses built-in Node modules only — no npm install required).</li>
+          <li data-i18n="s1Item2">Public endpoints (tickers, order books, trades, exchange info, channels, public WebSocket) work without any account or API key.</li>
+          <li data-i18n="s1Item3">Optional: Colima or Docker if you prefer running inside a read-only Alpine Linux container.</li>
+        </ul>
+        <div class="cmd-block">
+          <div class="cmd-head">
+            <span class="cmd-label" data-i18n="s1CmdLabel">Check Node version</span>
+            <button type="button" class="copy-btn" data-copy-target="cmd-node" data-i18n="copyBtn">Copy</button>
+          </div>
+          <pre><code id="cmd-node">node -v</code></pre>
+        </div>
+      </section>
+
+      <section class="section" id="step-apikey">
+        <h2 data-i18n="s2Heading">2. Optional: Create an API Key &amp; Choose Permissions</h2>
+        <p data-i18n="s2Intro">
+          For account balances, open orders, trading, or private WebSocket streams: log in at global.btcturk.com first, then open global.btcturk.com/account/api-access.
+        </p>
+        <div class="callout">
+          <p data-i18n="s2RedirectNote">
+            If you open the API Access URL before signing in, the site lands on the home page after login. Open the API Access URL again once signed in.
+          </p>
+        </div>
+
+        <div tabindex="0" role="region" aria-labelledby="perm-caption" class="table-wrapper">
+          <table id="perm-table">
+            <caption id="perm-caption" data-i18n="permCaption">BtcTurk Global API Key Permission Groups</caption>
+            <thead>
+              <tr>
+                <th scope="col" data-i18n="permCol1">Permission Group</th>
+                <th scope="col" data-i18n="permCol2">Endpoints</th>
+                <th scope="col" data-i18n="permCol3">Required For</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">Total Funds</th>
+                <td><code>GET /api/v1/users/balances</code></td>
+                <td data-i18n="permUse1">Spot and fiat asset balances</td>
+              </tr>
+              <tr>
+                <th scope="row">Trade</th>
+                <td><code>POST/DELETE /api/v1/order</code>, <code>GET /api/v1/openOrders</code>, <code>allOrders</code>, <code>order/{orderId}</code></td>
+                <td data-i18n="permUse2">Placing, cancelling, and querying spot orders</td>
+              </tr>
+              <tr>
+                <th scope="row">Account</th>
+                <td><code>GET /api/v1/users/transactions/trade</code>, <code>crypto</code>, <code>GET /api/v1/volumes</code></td>
+                <td data-i18n="permUse3">Fill history, confirmed crypto ledger, and daily volumes</td>
+              </tr>
+              <tr>
+                <th scope="row">WebSocket</th>
+                <td><code>wss://ws.global.btcturk.com</code> (type <code>114</code>)</td>
+                <td data-i18n="permUse4">Realtime balance, match, and trade pushes</td>
+              </tr>
+              <tr>
+                <th scope="row">Crypto Asset Withdrawal</th>
+                <td><code>GET /api/v1/crypto-deposit-addresses*</code>, <code>crypto-withdrawal-addresses*</code>, <code>POST/GET /api/v1/crypto-withdrawals*</code></td>
+                <td data-i18n="permUse5">Address lookups and withdrawals (keep off unless needed; disabled in plugin by default)</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="section" id="step-builder">
+        <h2 data-i18n="s3Heading">3. Configure Credentials &amp; Generate Install Commands</h2>
+        <p data-i18n="s3Intro">
+          Pick your agent platform and safety options below to generate ready-to-run commands. Credentials are saved once into your OS keychain (with 0600 file fallback) and shared across all platforms.
+        </p>
+
+        <div class="builder-panel">
+          <fieldset>
+            <legend data-i18n="legendPlatform">Target Agent Platform</legend>
+            <div class="platform-grid" id="platform-grid">
+              <label class="platform-pill"><input type="radio" name="platform" value="claude-code" checked><span>Claude Code / Cowork</span></label>
+              <label class="platform-pill"><input type="radio" name="platform" value="claude-desktop"><span>Claude Desktop (.mcpb)</span></label>
+              <label class="platform-pill"><input type="radio" name="platform" value="antigravity"><span>Google Antigravity</span></label>
+              <label class="platform-pill"><input type="radio" name="platform" value="gemini"><span>Google Gemini CLI</span></label>
+              <label class="platform-pill"><input type="radio" name="platform" value="cursor"><span>Cursor</span></label>
+              <label class="platform-pill"><input type="radio" name="platform" value="vscode"><span>VS Code / Copilot</span></label>
+              <label class="platform-pill"><input type="radio" name="platform" value="codex"><span>OpenAI Codex CLI</span></label>
+              <label class="platform-pill"><input type="radio" name="platform" value="windsurf"><span>Windsurf</span></label>
+              <label class="platform-pill"><input type="radio" name="platform" value="cline"><span>Cline</span></label>
+              <label class="platform-pill"><input type="radio" name="platform" value="zed"><span>Zed</span></label>
+              <label class="platform-pill"><input type="radio" name="platform" value="docker"><span>Docker (Alpine)</span></label>
+            </div>
+          </fieldset>
+
+          <div class="fields-row">
+            <div class="field">
+              <label for="repo-path" data-i18n="labelRepoPath">Repository directory path</label>
+              <input type="text" id="repo-path" value="/path/to/btcturk-global-mcp" placeholder="/path/to/btcturk-global-mcp" autocomplete="off" spellcheck="false">
+              <p class="field-help" data-i18n="helpRepoPath">Local folder containing server/index.mjs and bin/install.mjs.</p>
+            </div>
+            <div class="field">
+              <label for="notional-cap" data-i18n="labelCap">Max order notional cap (optional)</label>
+              <input type="text" id="notional-cap" value="USDT:50,TRY:2000" autocomplete="off" spellcheck="false">
+              <p class="field-help" data-i18n="helpCap">Enforced server-side before POST /api/v1/order (e.g. 100 or USDT:50,TRY:2000).</p>
+            </div>
+          </div>
+
+          <div class="checks-row">
+            <label class="check-label">
+              <input type="checkbox" id="opt-readonly">
+              <span data-i18n="optReadOnly">Read-only mode (disable order placement/cancellation)</span>
+            </label>
+            <label class="check-label">
+              <input type="checkbox" id="opt-nokeychain">
+              <span data-i18n="optNoKeychain">Use 0600 JSON file only (--no-keychain)</span>
+            </label>
+          </div>
+
+          <div class="cmd-block">
+            <div class="cmd-head">
+              <span class="cmd-label" data-i18n="cmdConfigureTitle">Step A — Save API credentials (optional for public data)</span>
+              <button type="button" class="copy-btn" data-copy-target="out-configure" data-i18n="copyBtn">Copy</button>
+            </div>
+            <pre><code id="out-configure"></code></pre>
+          </div>
+
+          <div class="cmd-block">
+            <div class="cmd-head">
+              <span class="cmd-label" data-i18n="cmdInstallTitle">Step B — Install into selected platform</span>
+              <button type="button" class="copy-btn" data-copy-target="out-install" data-i18n="copyBtn">Copy</button>
+            </div>
+            <pre><code id="out-install"></code></pre>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="step-verify">
+        <h2 data-i18n="s4Heading">4. Verify &amp; Run Your First Agent Prompt</h2>
+        <div class="cmd-block">
+          <div class="cmd-head">
+            <span class="cmd-label" data-i18n="cmdVerifyTitle">Terminal verification (offline + live public REST/WS)</span>
+            <button type="button" class="copy-btn" data-copy-target="out-verify" data-i18n="copyBtn">Copy</button>
+          </div>
+          <pre><code id="out-verify"></code></pre>
+        </div>
+
+        <div class="cmd-block">
+          <div class="cmd-head">
+            <span class="cmd-label" data-i18n="cmdPromptTitle">First prompt to send inside your agent app</span>
+            <button type="button" class="copy-btn" data-copy-target="out-prompt" data-i18n="copyBtn">Copy</button>
+          </div>
+          <pre><code id="out-prompt"></code></pre>
+        </div>
+
+        <div tabindex="0" role="region" aria-labelledby="status-caption" class="table-wrapper">
+          <table id="status-table">
+            <caption id="status-caption" data-i18n="statusCaption">Platform Verification Status</caption>
+            <thead>
+              <tr>
+                <th scope="col" data-i18n="statusCol1">Surface</th>
+                <th scope="col" data-i18n="statusCol2">Verification Status</th>
+                <th scope="col" data-i18n="statusCol3">Notes</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">Public REST &amp; WebSocket + Auth</th>
+                <td data-i18n="st1">Verified live (11/11 smoke + private balances/orders/WS 114)</td>
+                <td data-i18n="st1Note">Live order placement/withdrawal intentionally not executed on real funds</td>
+              </tr>
+              <tr>
+                <th scope="row">Alpine Docker (node:24-alpine)</th>
+                <td data-i18n="st2">Verified live in read-only non-root container</td>
+                <td data-i18n="st2Note">28/28 unit tests + 11/11 public smoke + MCP stdio passed</td>
+              </tr>
+              <tr>
+                <th scope="row">Claude Desktop (.mcpb)</th>
+                <td data-i18n="st3">Bundle &amp; manifest validated offline; UI install unverified</td>
+                <td data-i18n="st3Note">Packed with PNG icon and user_config form</td>
+              </tr>
+              <tr>
+                <th scope="row">Claude Cowork / Code / Cursor / Gemini / Copilot / Codex</th>
+                <td data-i18n="st4">Manifests &amp; installer tested offline; host UI unverified</td>
+                <td data-i18n="st4Note">Load in your target app to verify host discovery</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="section" id="step-rules">
+        <h2 data-i18n="s5Heading">5. Critical Trading Rules &amp; Troubleshooting</h2>
+        <div class="callout callout-warn">
+          <p data-i18n="marketBuyWarn">
+            Market BUY quantity is measured in the quote currency (denominatorScale, e.g. USDT on BTCUSDT). Market SELL and all LIMIT orders measure quantity in the base currency (numeratorScale, e.g. BTC). Stop orders (stoplimit, stopmarket) are rejected by the API with code 1134.
+          </p>
+        </div>
+
+        <section class="accordion" aria-labelledby="s5Heading">
+          <details>
+            <summary data-i18n="acc1Title">HTTP 401 Unauthorized — 5-step checklist</summary>
+            <div class="accordion-body">
+              <ol>
+                <li data-i18n="acc1Item1">Check that X-PCK, X-Stamp, and X-Signature headers are present (handled automatically when both key and secret are loaded from the same source).</li>
+                <li data-i18n="acc1Item2">Sync system clock with UTC via NTP (default backward window 5000 ms, max 60000 ms via BTCTURK_NONCE_MS; fixed 5000 ms forward).</li>
+                <li data-i18n="acc1Item3">Verify the API key includes the endpoint's permission group (Total Funds, Trade, Account, WebSocket, or Crypto Asset Withdrawal).</li>
+                <li data-i18n="acc1Item4">If IP restriction is enabled on your key, confirm your current egress IP is whitelisted.</li>
+                <li data-i18n="acc1Item5">Note: 10 invalid-signature or unknown-key requests within 1 minute trigger a 60-second 429 block.</li>
+              </ol>
+            </div>
+          </details>
+
+          <details>
+            <summary data-i18n="acc2Title">Common order &amp; rate-limit error codes</summary>
+            <div class="accordion-body">
+              <ul>
+                <li><code>1055</code> — <code>BALANCE_NOT_ENOUGH</code>: <span data-i18n="err1055">Free balance is insufficient (remember fee/commission).</span></li>
+                <li><code>1122</code> — <code>FAILED_ORDER_WITH_OPEN_ORDERS</code>: <span data-i18n="err1122">Funds are locked in existing open orders.</span></li>
+                <li><code>1123</code> — <code>FAILED_MIN_TOTAL_AMOUNT</code>: <span data-i18n="err1123">Price * quantity is below the pair minExchangeValue.</span></li>
+                <li><code>1126</code> / <code>1127</code> — <span data-i18n="errScale">Price exceeds denominatorScale or quantity exceeds numeratorScale (denominatorScale for market buy).</span></li>
+                <li><code>1134</code> — <code>ORDER_METHOD_NOT_SUPPORTED</code>: <span data-i18n="err1134">Method disallowed on pair, or stop order attempted via API.</span></li>
+                <li><code>1226</code> / <code>1227</code> — <span data-i18n="errPriceFilter">Limit buy above filters[].maxPrice or limit sell below filters[].minPrice.</span></li>
+                <li><code>1246</code> — <code>DUPLICATE_CLIENT_ORDER_ID</code>: <span data-i18n="err1246">newOrderClientId reused within 24h; inspect data.id or Open/All Orders before retrying.</span></li>
+                <li><code>8018</code> — <code>TOO_MANY_REQUESTS</code>: <span data-i18n="err8018">Rate limit exceeded (3 req / 500 ms and 60 req / 10 s); wait Retry-After seconds.</span></li>
+              </ul>
+            </div>
+          </details>
+
+          <details>
+            <summary data-i18n="acc3Title">WebSocket &amp; multi-cancel quirks</summary>
+            <div class="accordion-body">
+              <ul>
+                <li data-i18n="quirk1">WebSocket connects only over HTTP/1.1 ALPN to wss://ws.global.btcturk.com; login reply carries type 114 (not 115).</li>
+                <li data-i18n="quirk2">Message 423 (User Trade) has no type field inside its payload object, and id is a 19-digit string.</li>
+                <li data-i18n="quirk3">Message 201 (Balance Updated) payload is opaque — re-read balances with btcturk_get_balances.</li>
+                <li data-i18n="quirk4">In 451/452, numLeft is unfilled base amount while denomLeft is total quote order value (not remainder).</li>
+                <li data-i18n="quirk5">DELETE /api/v1/order (cancel multiple) is non-atomic and can return HTTP 200 with success: false and data.uncancelledOrders.</li>
+              </ul>
+            </div>
+          </details>
+        </section>
+      </section>
+
+      <div id="live-status" class="sr-only" aria-live="polite"></div>
+    </main>
+  </div>
+
+  <script>
+    (function () {
+      const I18N = {
+        en: {
+          skipLink: "Skip to setup guide",
+          brandTitle: "BtcTurk Global Agent Plugin",
+          themeToDark: "Dark mode",
+          themeToLight: "Light mode",
+          tocTitle: "Setup Steps",
+          toc1: "1. Prerequisites",
+          toc2: "2. API Key & Permissions",
+          toc3: "3. Platform Installer Builder",
+          toc4: "4. Verify & First Prompt",
+          toc5: "5. Rules & Troubleshooting",
+          pageHeading: "Install & Trade on BtcTurk Global",
+          pageLead: "Zero-dependency MCP server and cross-platform plugin built strictly from the BtcTurk Global API documentation. Works for public market data without keys, or full spot trading with OS keychain protection.",
+          unofficialNote: "Unofficial community open-source project — not affiliated with or endorsed by BtcTurk.",
+          docTruth: "Authoritative API docs:",
+          s1Heading: "1. Prerequisites",
+          s1Item1: "Node.js 20.0.0 or newer (uses built-in Node modules only — no npm install required).",
+          s1Item2: "Public endpoints (tickers, order books, trades, exchange info, channels, public WebSocket) work without any account or API key.",
+          s1Item3: "Optional: Colima or Docker if you prefer running inside a read-only Alpine Linux container.",
+          s1CmdLabel: "Check Node version",
+          copyBtn: "Copy",
+          copiedBtn: "Copied",
+          s2Heading: "2. Optional: Create an API Key & Choose Permissions",
+          s2Intro: "For account balances, open orders, trading, or private WebSocket streams: log in at global.btcturk.com first, then open global.btcturk.com/account/api-access.",
+          s2RedirectNote: "If you open the API Access URL before signing in, the site lands on the home page after login. Open the API Access URL again once signed in.",
+          permCaption: "BtcTurk Global API Key Permission Groups",
+          permCol1: "Permission Group",
+          permCol2: "Endpoints",
+          permCol3: "Required For",
+          permUse1: "Spot and fiat asset balances",
+          permUse2: "Placing, cancelling, and querying spot orders",
+          permUse3: "Fill history, confirmed crypto ledger, and daily volumes",
+          permUse4: "Realtime balance, match, and trade pushes",
+          permUse5: "Address lookups and withdrawals (keep off unless needed; disabled in plugin by default)",
+          s3Heading: "3. Configure Credentials & Generate Install Commands",
+          s3Intro: "Pick your agent platform and safety options below to generate ready-to-run commands. Credentials are saved once into your OS keychain (with 0600 file fallback) and shared across all platforms.",
+          legendPlatform: "Target Agent Platform",
+          labelRepoPath: "Repository directory path",
+          helpRepoPath: "Local folder containing server/index.mjs and bin/install.mjs.",
+          labelCap: "Max order notional cap (optional)",
+          helpCap: "Enforced server-side before POST /api/v1/order (e.g. 100 or USDT:50,TRY:2000).",
+          optReadOnly: "Read-only mode (disable order placement/cancellation)",
+          optNoKeychain: "Use 0600 JSON file only (--no-keychain)",
+          cmdConfigureTitle: "Step A — Save API credentials (optional for public data)",
+          cmdInstallTitle: "Step B — Install into selected platform",
+          s4Heading: "4. Verify & Run Your First Agent Prompt",
+          cmdVerifyTitle: "Terminal verification (offline + live public REST/WS)",
+          cmdPromptTitle: "First prompt to send inside your agent app",
+          statusCaption: "Platform Verification Status",
+          statusCol1: "Surface",
+          statusCol2: "Verification Status",
+          statusCol3: "Notes",
+          st1: "Verified live (11/11 smoke + private balances/orders/WS 114)",
+          st1Note: "Live order placement/withdrawal intentionally not executed on real funds",
+          st2: "Verified live in read-only non-root container",
+          st2Note: "28/28 unit tests + 11/11 public smoke + MCP stdio passed",
+          st3: "Bundle & manifest validated offline; UI install unverified",
+          st3Note: "Packed with PNG icon and user_config form",
+          st4: "Manifests & installer tested offline; host UI unverified",
+          st4Note: "Load in your target app to verify host discovery",
+          s5Heading: "5. Critical Trading Rules & Troubleshooting",
+          marketBuyWarn: "Market BUY quantity is measured in the quote currency (denominatorScale, e.g. USDT on BTCUSDT). Market SELL and all LIMIT orders measure quantity in the base currency (numeratorScale, e.g. BTC). Stop orders (stoplimit, stopmarket) are rejected by the API with code 1134.",
+          acc1Title: "HTTP 401 Unauthorized — 5-step checklist",
+          acc1Item1: "Check that X-PCK, X-Stamp, and X-Signature headers are present (handled automatically when both key and secret are loaded from the same source).",
+          acc1Item2: "Sync system clock with UTC via NTP (default backward window 5000 ms, max 60000 ms via BTCTURK_NONCE_MS; fixed 5000 ms forward).",
+          acc1Item3: "Verify the API key includes the endpoint's permission group (Total Funds, Trade, Account, WebSocket, or Crypto Asset Withdrawal).",
+          acc1Item4: "If IP restriction is enabled on your key, confirm your current egress IP is whitelisted.",
+          acc1Item5: "Note: 10 invalid-signature or unknown-key requests within 1 minute trigger a 60-second 429 block.",
+          acc2Title: "Common order & rate-limit error codes",
+          err1055: "Free balance is insufficient (remember fee/commission).",
+          err1122: "Funds are locked in existing open orders.",
+          err1123: "Price * quantity is below the pair minExchangeValue.",
+          errScale: "Price exceeds denominatorScale or quantity exceeds numeratorScale (denominatorScale for market buy).",
+          err1134: "Method disallowed on pair, or stop order attempted via API.",
+          errPriceFilter: "Limit buy above filters[].maxPrice or limit sell below filters[].minPrice.",
+          err1246: "newOrderClientId reused within 24h; inspect data.id or Open/All Orders before retrying.",
+          err8018: "Rate limit exceeded (3 req / 500 ms and 60 req / 10 s); wait Retry-After seconds.",
+          acc3Title: "WebSocket & multi-cancel quirks",
+          quirk1: "WebSocket connects only over HTTP/1.1 ALPN to wss://ws.global.btcturk.com; login reply carries type 114 (not 115).",
+          quirk2: "Message 423 (User Trade) has no type field inside its payload object, and id is a 19-digit string.",
+          quirk3: "Message 201 (Balance Updated) payload is opaque — re-read balances with btcturk_get_balances.",
+          quirk4: "In 451/452, numLeft is unfilled base amount while denomLeft is total quote order value (not remainder).",
+          quirk5: "DELETE /api/v1/order (cancel multiple) is non-atomic and can return HTTP 200 with success: false and data.uncancelledOrders.",
+          promptExample: "Check my BtcTurk Global status (btcturk_account_status), fetch the BTCUSDT ticker, and dry-run validate a 15 USDT market buy using btcturk_validate_order without placing any order."
+        },
+        tr: {
+          skipLink: "Kurulum rehberine atla",
+          brandTitle: "BtcTurk Global Ajan Eklentisi",
+          themeToDark: "Koyu tema",
+          themeToLight: "Açık tema",
+          tocTitle: "Kurulum Adımları",
+          toc1: "1. Ön Gereksinimler",
+          toc2: "2. API Anahtarı & İzinler",
+          toc3: "3. Platform Kurulum Oluşturucu",
+          toc4: "4. Doğrulama & İlk Komut",
+          toc5: "5. Kurallar & Sorun Giderme",
+          pageHeading: "BtcTurk Global Kurulum ve İşlem Rehberi",
+          pageLead: "BtcTurk Global API dokümantasyonundan birebir geliştirilen sıfır bağımlılıklı MCP sunucusu ve çoklu platform eklentisi. Public veriler için anahtar gerekmez; işlem için OS Keychain desteği sunar.",
+          unofficialNote: "Resmi olmayan, topluluk tarafından geliştirilen açık kaynaklı projedir — BtcTurk ile resmi bir bağı yoktur.",
+          docTruth: "Yetkili API dokümanı:",
+          s1Heading: "1. Ön Gereksinimler",
+          s1Item1: "Node.js 20.0.0 veya üzeri (yalnızca yerleşik Node modüllerini kullanır — npm install gerekmez).",
+          s1Item2: "Public endpoint'ler (fiyatlar, emir defteri, son işlemler, parite bilgileri, ağ kanalları, public WebSocket) hesap veya API anahtarı olmadan çalışır.",
+          s1Item3: "İsteğe bağlı: Salt-okunur Alpine Linux konteynerinde çalıştırmak için Colima veya Docker.",
+          s1CmdLabel: "Node sürümünü kontrol et",
+          copyBtn: "Kopyala",
+          copiedBtn: "Kopyalandı",
+          s2Heading: "2. İsteğe Bağlı: API Anahtarı Oluşturma ve İzin Grupları",
+          s2Intro: "Bakiye, açık emirler, al/sat veya private WebSocket için önce global.btcturk.com üzerinden giriş yap, ardından global.btcturk.com/account/api-access sayfasını aç.",
+          s2RedirectNote: "Giriş yapmadan önce API Erişim linkini açarsan giriş sonrasında ana sayfaya yönlendirilirsin. Giriş yaptıktan sonra linki tekrar aç.",
+          permCaption: "BtcTurk Global API Anahtarı İzin Grupları",
+          permCol1: "İzin Grubu",
+          permCol2: "Endpoint'ler",
+          permCol3: "Kullanım Amacı",
+          permUse1: "Spot ve itibari para bakiyeleri",
+          permUse2: "Spot emir oluşturma, iptal etme ve sorgulama",
+          permUse3: "İşlem geçmişi, onaylı kripto hareketleri ve günlük hacimler",
+          permUse4: "Gerçek zamanlı bakiye, eşleşme ve işlem bildirimleri",
+          permUse5: "Adres sorgulama ve kripto çekimi (gerekmiyorsa kapalı tut; eklentide varsayılan kapalıdır)",
+          s3Heading: "3. Kimlik Bilgilerini Kaydet ve Kurulum Komutunu Oluştur",
+          s3Intro: "Aşağıdan kullandığın ajan platformunu ve güvenlik seçeneklerini seçerek hazır komutları üret. Anahtarlar bir kez işletim sistemi keychain'ine (veya 0600 dosyaya) kaydedilir ve tüm platformlarda paylaşılır.",
+          legendPlatform: "Hedef Ajan Platformu",
+          labelRepoPath: "Proje klasörü yolu",
+          helpRepoPath: "server/index.mjs ve bin/install.mjs dosyalarını içeren yerel dizin.",
+          labelCap: "Emir başına üst tutar sınırı (isteğe bağlı)",
+          helpCap: "POST /api/v1/order öncesi sunucu tarafında uygulanır (ör. 100 veya USDT:50,TRY:2000).",
+          optReadOnly: "Salt-okunur mod (emir gönderme ve iptali kapat)",
+          optNoKeychain: "Yalnızca 0600 JSON dosyası kullan (--no-keychain)",
+          cmdConfigureTitle: "Adım A — API bilgilerini kaydet (public veriler için isteğe bağlı)",
+          cmdInstallTitle: "Adım B — Seçili platforma kur",
+          s4Heading: "4. Kurulumu Doğrula ve İlk Komutu Gönder",
+          cmdVerifyTitle: "Terminal doğrulaması (çevrimdışı testler + canlı public REST/WS)",
+          cmdPromptTitle: "Ajan uygulamasının içinde göndereceğin ilk komut",
+          statusCaption: "Platform Doğrulama Durumu",
+          statusCol1: "Katman",
+          statusCol2: "Doğrulama Durumu",
+          statusCol3: "Notlar",
+          st1: "Canlı doğrulandı (11/11 smoke + private bakiye/emir/WS 114)",
+          st1Note: "Gerçek bakiye ile canlı emir/çekim bilerek çalıştırılmadı",
+          st2: "Salt-okunur root olmayan konteynerde canlı doğrulandı",
+          st2Note: "28/28 birim testi + 11/11 public smoke + MCP stdio geçti",
+          st3: "Paket ve manifest çevrimdışı doğrulandı; masaüstü UI denenmedi",
+          st3Note: "PNG ikon ve user_config formu ile paketlendi",
+          st4: "Manifestler ve kurulum aracı çevrimdışı test edildi; UI denenmedi",
+          st4Note: "Hedef uygulamanı yeniden başlatarak araç keşfini doğrula",
+          s5Heading: "5. Kritik İşlem Kuralları ve Sorun Giderme",
+          marketBuyWarn: "Market BUY emrinde quantity quote para birimi cinsindendir (denominatorScale, ör. BTCUSDT'de USDT). Market SELL ve tüm LIMIT emirlerde quantity baz varlıktır (numeratorScale, ör. BTC). Stop emirler (stoplimit, stopmarket) API tarafından 1134 koduyla reddedilir.",
+          acc1Title: "HTTP 401 Unauthorized — 5 adımlı kontrol listesi",
+          acc1Item1: "X-PCK, X-Stamp ve X-Signature başlıklarının gönderildiğini doğrula (key ve secret aynı kaynaktan okunduğunda otomatik üretilir).",
+          acc1Item2: "Sistem saatini NTP ile UTC'ye eşitle (geriye doğru varsayılan 5000 ms, BTCTURK_NONCE_MS ile en fazla 60000 ms; ileriye sabit 5000 ms).",
+          acc1Item3: "API anahtarının ilgili izin grubuna (Total Funds, Trade, Account, WebSocket veya Crypto Asset Withdrawal) sahip olduğundan emin ol.",
+          acc1Item4: "Anahtarda IP kısıtlaması açıksa mevcut çıkış IP adresinin izinli listede olduğunu kontrol et.",
+          acc1Item5: "Not: 1 dakikada 10 hatalı imza veya bilinmeyen anahtar isteği 60 saniyelik 429 engeli tetikler.",
+          acc2Title: "Sık karşılaşılan emir ve hız limiti hata kodları",
+          err1055: "Kullanılabilir bakiye yetersiz (komisyonu da hesaba kat).",
+          err1122: "Bakiyenin bir kısmı açık emirlerde kilitli.",
+          err1123: "Fiyat * miktar paritenin minExchangeValue değerinin altında.",
+          errScale: "Fiyat denominatorScale veya miktar numeratorScale sınırını aşıyor (market alımda denominatorScale).",
+          err1134: "Emir yöntemi paritede desteklenmiyor veya API üzerinden stop emir denendi.",
+          errPriceFilter: "Limit alım fiyatı filters[].maxPrice üstünde veya limit satım filters[].minPrice altında.",
+          err1246: "newOrderClientId son 24 saatte tekrar kullanıldı; tekrar denemeden önce data.id veya Open/All Orders kontrol et.",
+          err8018: "Hız limiti aşıldı (500 ms'de 3, 10 sn'de 60 istek); Retry-After saniyesi kadar bekle.",
+          acc3Title: "WebSocket ve toplu iptal ayrıntıları",
+          quirk1: "WebSocket yalnızca HTTP/1.1 ALPN üzerinden wss://ws.global.btcturk.com adresine bağlanır; giriş cevabı 115 değil 114 tipindedir.",
+          quirk2: "423 (User Trade) mesajının payload nesnesi içinde type alanı yoktur ve id 19 haneli metindir.",
+          quirk3: "201 (Balance Updated) payload'ı opaktır — güncel değerler için btcturk_get_balances çağır.",
+          quirk4: "451/452 mesajlarında numLeft kalan baz miktar, denomLeft ise toplam quote tutarıdır (kalan değil).",
+          quirk5: "DELETE /api/v1/order (toplu iptal) atomik değildir; kısmi hatada HTTP 200 ile success: false ve data.uncancelledOrders dönebilir.",
+          promptExample: "BtcTurk Global bağlantı durumumu kontrol et (btcturk_account_status), BTCUSDT fiyatını getir ve emir göndermeden btcturk_validate_order ile 15 USDT'lik market alım emrini doğrula."
+        }
+      };
+
+      const metaScheme = document.querySelector('meta[name="color-scheme"]');
+      const themeToggle = document.getElementById('theme-toggle');
+      const langEnBtn = document.getElementById('lang-en');
+      const langTrBtn = document.getElementById('lang-tr');
+      const repoInput = document.getElementById('repo-path');
+      const capInput = document.getElementById('notional-cap');
+      const readOnlyCheck = document.getElementById('opt-readonly');
+      const noKeychainCheck = document.getElementById('opt-nokeychain');
+      const outConfigure = document.getElementById('out-configure');
+      const outInstall = document.getElementById('out-install');
+      const outVerify = document.getElementById('out-verify');
+      const outPrompt = document.getElementById('out-prompt');
+      const liveStatus = document.getElementById('live-status');
+
+      let currentLang = 'en';
+
+      function getRenderedDark() {
+        if (metaScheme.content === 'dark') return true;
+        if (metaScheme.content === 'light') return false;
+        return window.matchMedia('(prefers-color-scheme: dark)').matches;
+      }
+
+      themeToggle.addEventListener('click', () => {
+        const target = getRenderedDark() ? 'light' : 'dark';
+        const sysScheme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        if (target !== sysScheme) {
+          try { localStorage.setItem('color-scheme', target); } catch {}
+          metaScheme.content = target;
+        } else {
+          try { localStorage.removeItem('color-scheme'); } catch {}
+          metaScheme.content = 'light dark';
+        }
+      });
+
+      window.addEventListener('storage', (ev) => {
+        if (ev.key === 'color-scheme') {
+          metaScheme.content = ev.newValue ?? 'light dark';
+        } else if (ev.key === 'btcturk-setup-lang' && (ev.newValue === 'en' || ev.newValue === 'tr')) {
+          applyLang(ev.newValue, false);
+        }
+      });
+
+      function shellQuote(val) {
+        return `'${String(val).replace(/'/g, "'\\''")}'`;
+      }
+
+      function updateCommands() {
+        const platformEl = document.querySelector('input[name="platform"]:checked');
+        const platform = platformEl ? platformEl.value : 'claude-code';
+        const repoPath = repoInput.value.trim() || '/path/to/btcturk-global-mcp';
+        const cap = capInput.value.trim();
+        const readOnly = readOnlyCheck.checked;
+        const noKeychain = noKeychainCheck.checked;
+
+        const cfgFlags = ['--configure'];
+        if (readOnly) cfgFlags.push('--allow-trading false');
+        if (cap) cfgFlags.push(`--max-order-notional ${shellQuote(cap)}`);
+        if (noKeychain) cfgFlags.push('--no-keychain');
+
+        if (platform === 'docker') {
+          const dockerEnvNote = currentLang === 'tr'
+            ? '# Docker konteynerinde keyler ortam değişkeni olarak geçirilir:'
+            : '# In Docker, pass API credentials via environment variables:';
+          outConfigure.textContent = `${dockerEnvNote}\nexport BTCTURK_API_KEY="YOUR_API_PUBLIC_KEY"\nexport BTCTURK_API_SECRET="YOUR_API_SECRET"`;
+        } else {
+          outConfigure.textContent = `cd ${shellQuote(repoPath)}\nnode ./bin/install.mjs ${cfgFlags.join(' ')}`;
+        }
+
+        if (platform === 'claude-code') {
+          const note = currentLang === 'tr'
+            ? '# Eklenti olarak doğrudan çalıştır veya kalıcı MCP komutu üret:'
+            : '# Run directly as a full plugin, or print the non-destructive MCP command:';
+          outInstall.textContent = `${note}\nclaude --plugin-dir ${shellQuote(repoPath)}\n# OR:\ncd ${shellQuote(repoPath)} && node ./bin/install.mjs --target claude-code`;
+        } else if (platform === 'claude-desktop') {
+          const note = currentLang === 'tr'
+            ? '# Tek tık .mcpb paketini oluştur ve aç (veya config dosyasına yaz):'
+            : '# Build and open the one-click .mcpb bundle (or write config JSON):';
+          outInstall.textContent = `cd ${shellQuote(repoPath)}\nnpm run pack:mcpb && open ./dist/btcturk-global.mcpb\n# OR:\nnode ./bin/install.mjs --target claude-desktop`;
+        } else if (platform === 'gemini') {
+          outInstall.textContent = `gemini extensions install https://github.com/BurakB/btcturk-global-mcp\n# OR (local):\ngemini extensions install ${shellQuote(repoPath)}\ncd ${shellQuote(repoPath)} && node ./bin/install.mjs --target gemini`;
+        } else if (platform === 'docker') {
+          const envLines = [
+            '-e BTCTURK_API_KEY',
+            '-e BTCTURK_API_SECRET',
+            ...(readOnly ? ['-e BTCTURK_ALLOW_TRADING=false'] : []),
+            ...(cap ? [`-e BTCTURK_MAX_ORDER_NOTIONAL=${shellQuote(cap)}`] : [])
+          ];
+          outInstall.textContent = `cd ${shellQuote(repoPath)}\nnpm run docker:build\ndocker run -i --rm --read-only \\\n  ${envLines.join(' \\\n  ')} \\\n  btcturk-global-mcp:latest`;
+        } else {
+          outInstall.textContent = `cd ${shellQuote(repoPath)}\nnode ./bin/install.mjs --target ${platform}`;
+        }
+
+        outVerify.textContent = platform === 'docker'
+          ? `cd ${shellQuote(repoPath)}\nnpm run docker:smoke`
+          : `cd ${shellQuote(repoPath)}\nnpm test && npm run smoke -- --ws`;
+
+        outPrompt.textContent = I18N[currentLang].promptExample;
+      }
+
+      function applyLang(lang, persist = true) {
+        currentLang = lang === 'tr' ? 'tr' : 'en';
+        document.documentElement.lang = currentLang;
+        langEnBtn.setAttribute('aria-pressed', String(currentLang === 'en'));
+        langTrBtn.setAttribute('aria-pressed', String(currentLang === 'tr'));
+
+        const dict = I18N[currentLang];
+        for (const el of document.querySelectorAll('[data-i18n]')) {
+          const key = el.getAttribute('data-i18n');
+          if (dict[key]) {
+            el.textContent = dict[key];
+          }
+        }
+
+        const permTable = document.getElementById('perm-table');
+        permTable.style.setProperty('--label-2', `"${dict.permCol2}"`);
+        permTable.style.setProperty('--label-3', `"${dict.permCol3}"`);
+
+        const statusTable = document.getElementById('status-table');
+        statusTable.style.setProperty('--label-2', `"${dict.statusCol2}"`);
+        statusTable.style.setProperty('--label-3', `"${dict.statusCol3}"`);
+
+        if (persist) {
+          try { localStorage.setItem('btcturk-setup-lang', currentLang); } catch {}
+          try {
+            const url = new URL(window.location.href);
+            url.searchParams.set('lang', currentLang);
+            window.history.replaceState(null, '', url.toString());
+          } catch {}
+        }
+
+        updateCommands();
+      }
+
+      langEnBtn.addEventListener('click', () => applyLang('en', true));
+      langTrBtn.addEventListener('click', () => applyLang('tr', true));
+
+      document.getElementById('platform-grid').addEventListener('change', updateCommands);
+      repoInput.addEventListener('input', updateCommands);
+      capInput.addEventListener('input', updateCommands);
+      readOnlyCheck.addEventListener('change', updateCommands);
+      noKeychainCheck.addEventListener('change', updateCommands);
+
+      document.addEventListener('click', async (ev) => {
+        const btn = ev.target.closest('.copy-btn');
+        if (!btn) return;
+        const targetId = btn.getAttribute('data-copy-target');
+        const targetEl = document.getElementById(targetId);
+        if (!targetEl) return;
+        const text = targetEl.textContent;
+        const dict = I18N[currentLang];
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(text);
+          } else {
+            const ta = document.createElement('textarea');
+            ta.value = text;
+            ta.setAttribute('readonly', '');
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand('copy');
+            ta.remove();
+          }
+          btn.textContent = dict.copiedBtn;
+          liveStatus.textContent = dict.copiedBtn;
+          setTimeout(() => {
+            btn.textContent = dict.copyBtn;
+          }, 1500);
+        } catch {
+          liveStatus.textContent = text;
+        }
+      });
+
+      // Initialize language from ?lang= query param, then localStorage, then browser preference
+      let initialLang = 'en';
+      try {
+        const urlLang = new URLSearchParams(window.location.search).get('lang');
+        if (urlLang === 'tr' || urlLang === 'en') {
+          initialLang = urlLang;
+        } else {
+          const savedLang = localStorage.getItem('btcturk-setup-lang');
+          if (savedLang === 'tr' || savedLang === 'en') {
+            initialLang = savedLang;
+          } else if (navigator.language && navigator.language.toLowerCase().startsWith('tr')) {
+            initialLang = 'tr';
+          }
+        }
+      } catch {}
+
+      applyLang(initialLang, false);
+    })();
+  </script>
+</body>
+</html>
