@@ -606,6 +606,12 @@
       --label-3: "Notes";
     }
 
+    #why-table {
+      --label-2: "Prompt + Scripts";
+      --label-3: "Standalone CLI";
+      --label-4: "MCP Server";
+    }
+
     @container (width < 600px) {
       .table-wrapper table,
       .table-wrapper thead,
@@ -651,6 +657,45 @@
         content: var(--label-3) ": ";
         font-weight: 650;
       }
+
+      .table-wrapper td:nth-child(4)::before {
+        content: var(--label-4) ": ";
+        font-weight: 650;
+      }
+    }
+
+    /* Offline Architecture Diagram */
+    .diagram-figure {
+      margin: 1rem 0 1.5rem;
+    }
+
+    .diagram-frame {
+      overflow-x: auto;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background-color: var(--surface);
+      padding: 1rem;
+    }
+
+    .diagram-svg {
+      display: block;
+      inline-size: 100%;
+      min-inline-size: 680px;
+      block-size: auto;
+    }
+
+    .diagram-svg text {
+      font-family: var(--sans);
+    }
+
+    .diagram-svg .svg-mono {
+      font-family: var(--mono);
+    }
+
+    .diagram-figure figcaption {
+      margin-block-start: 0.5rem;
+      font-size: 0.875rem;
+      color: var(--ink-muted);
     }
 
     /* Accordions (per modern-web-guidance/accordion) */
@@ -770,11 +815,12 @@
     <nav class="toc" aria-label="Setup steps">
       <p class="toc-title" data-i18n="tocTitle">Setup Steps</p>
       <ol>
-        <li><a href="#step-prereq" data-i18n="toc1">1. Prerequisites</a></li>
-        <li><a href="#step-apikey" data-i18n="toc2">2. API Key &amp; Permissions</a></li>
-        <li><a href="#step-builder" data-i18n="toc3">3. Platform Installer Builder</a></li>
-        <li><a href="#step-verify" data-i18n="toc4">4. Verify &amp; First Prompt</a></li>
-        <li><a href="#step-rules" data-i18n="toc5">5. Rules &amp; Troubleshooting</a></li>
+        <li><a href="#step-overview" data-i18n="toc0">1. Overview &amp; Architecture</a></li>
+        <li><a href="#step-prereq" data-i18n="toc1">2. Prerequisites</a></li>
+        <li><a href="#step-apikey" data-i18n="toc2">3. API Key &amp; Permissions</a></li>
+        <li><a href="#step-builder" data-i18n="toc3">4. Platform Installer Builder</a></li>
+        <li><a href="#step-verify" data-i18n="toc4">5. Verify &amp; First Prompt</a></li>
+        <li><a href="#step-rules" data-i18n="toc5">6. Rules &amp; Troubleshooting</a></li>
       </ol>
     </nav>
 
@@ -799,8 +845,168 @@
         </p>
       </section>
 
+      <section class="section" id="step-overview">
+        <h2 data-i18n="s0Heading">1. What This MCP Server Does &amp; Architecture</h2>
+        <p data-i18n="s0Intro">
+          This local MCP server acts as a zero-dependency Node.js (>= 20) bridge between AI agent hosts and the BtcTurk Global API, exposing 29 structured tools, 3 API reference resources, and 4 guided trading/analysis prompts.
+        </p>
+        <ul>
+          <li data-i18n="s0Cap1">Public Market Data (no key needed): Fetch tickers, order books, recent trades, pair limits (exchangeinfo), crypto channels, and server time.</li>
+          <li data-i18n="s0Cap2">Account &amp; History: Inspect balances, open and historical orders, confirmed trade/crypto ledgers, daily volumes, and NTP clock-sync diagnostics.</li>
+          <li data-i18n="s0Cap3">Pre-Trade Validation &amp; Spot Orders: Validate orders locally with BigInt precision (scale, minExchangeValue, maxPrice/minPrice, market-buy quote rule, 1134 stop-order check) and simulate order-book slippage before placing or cancelling orders.</li>
+          <li data-i18n="s0Cap4">Crypto Wallet &amp; Withdrawals (disabled by default): Read deposit/whitelisted addresses and optionally enable withdrawals via BTCTURK_ALLOW_WITHDRAWALS=true.</li>
+          <li data-i18n="s0Cap5">Realtime WebSocket &amp; Built-in Docs: Connect over pure Node.js RFC 6455 TLS (HTTP/1.1 ALPN) for public tickers/orderbooks and authenticated type-114 account events.</li>
+        </ul>
+
+        <h3 data-i18n="archHeading">Architecture Diagram</h3>
+        <figure class="diagram-figure">
+          <div class="diagram-frame" tabindex="0" role="region" aria-labelledby="arch-caption">
+            <svg class="diagram-svg" viewBox="0 0 820 456" role="img" aria-labelledby="arch-svg-title arch-svg-desc">
+              <title id="arch-svg-title" data-i18n="archSvgTitle">BtcTurk Global MCP Server Architecture</title>
+              <desc id="arch-svg-desc" data-i18n="archSvgDesc">Three-tier local bridge showing AI agent hosts communicating over JSON-RPC stdio with the Node.js MCP server, security/validation guardrails, and direct HTTPS/WebSocket connections to BtcTurk Global API.</desc>
+              <defs>
+                <marker id="arrow-end" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                  <path d="M0 1 L9 5 L0 9 Z" fill="var(--accent)" />
+                </marker>
+                <marker id="arrow-start" viewBox="0 0 10 10" refX="2" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+                  <path d="M10 1 L1 5 L10 9 Z" fill="var(--accent)" />
+                </marker>
+              </defs>
+
+              <!-- Tier 1: AI Agent Hosts -->
+              <rect x="16" y="12" width="788" height="74" rx="8" fill="var(--surface-alt)" stroke="var(--border)" stroke-width="1.5" />
+              <text x="410" y="37" text-anchor="middle" fill="var(--ink)" font-size="14" font-weight="700" data-i18n="diagTier1Title">1. AI Agent Hosts &amp; Containers</text>
+              <text x="410" y="57" text-anchor="middle" fill="var(--ink-muted)" font-size="12" data-i18n="diagTier1Line1">Claude Desktop (.mcpb) · Claude Code / Cowork · Antigravity · Gemini CLI · Cursor · VS Code</text>
+              <text x="410" y="74" text-anchor="middle" fill="var(--ink-muted)" font-size="12" data-i18n="diagTier1Line2">Codex CLI · Windsurf · Cline · Zed · Read-only Alpine Docker (node:24-alpine)</text>
+
+              <!-- Connector 1 -> 2 -->
+              <line x1="410" y1="88" x2="410" y2="114" stroke="var(--accent)" stroke-width="2" marker-start="url(#arrow-start)" marker-end="url(#arrow-end)" />
+              <rect x="330" y="92" width="160" height="18" rx="4" fill="var(--surface)" stroke="var(--accent)" stroke-width="1" />
+              <text x="410" y="105" text-anchor="middle" fill="var(--ink)" font-size="11" font-weight="600" class="svg-mono">JSON-RPC 2.0 (stdio)</text>
+
+              <!-- Tier 2: Local MCP Server -->
+              <rect x="16" y="116" width="788" height="226" rx="8" fill="var(--surface-alt)" stroke="var(--accent)" stroke-width="1.5" />
+              <text x="410" y="138" text-anchor="middle" fill="var(--ink)" font-size="14" font-weight="700" data-i18n="diagTier2Title">2. Local MCP Server (Zero-Dependency Node.js &gt;= 20)</text>
+
+              <!-- Row 2A: MCP Interface -->
+              <rect x="32" y="150" width="368" height="46" rx="6" fill="var(--surface)" stroke="var(--border)" stroke-width="1" />
+              <text x="216" y="170" text-anchor="middle" fill="var(--ink)" font-size="12.5" font-weight="650" data-i18n="diagStdioTitle">MCP Stdio Protocol Layer</text>
+              <text x="216" y="187" text-anchor="middle" fill="var(--ink-muted)" font-size="11" class="svg-mono">server/index.mjs + server/mcp-server.mjs</text>
+
+              <line x1="400" y1="173" x2="420" y2="173" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arrow-end)" />
+
+              <rect x="422" y="150" width="366" height="46" rx="6" fill="var(--surface)" stroke="var(--border)" stroke-width="1" />
+              <text x="605" y="170" text-anchor="middle" fill="var(--ink)" font-size="12.5" font-weight="650" data-i18n="diagSurfaceTitle">29 Tools · 3 Resources · 4 Prompts</text>
+              <text x="605" y="187" text-anchor="middle" fill="var(--ink-muted)" font-size="11" class="svg-mono">server/tools.mjs + server/resources.mjs</text>
+
+              <!-- Row 2B: Guardrails -->
+              <rect x="32" y="210" width="179" height="54" rx="6" fill="var(--accent-soft)" stroke="var(--border)" stroke-width="1" />
+              <text x="121" y="230" text-anchor="middle" fill="var(--ink)" font-size="12" font-weight="650" data-i18n="diagBoxKeyTitle">Keychain &amp; Caps</text>
+              <text x="121" y="246" text-anchor="middle" fill="var(--ink-muted)" font-size="10.5" class="svg-mono">config + keychain.mjs</text>
+              <text x="121" y="259" text-anchor="middle" fill="var(--ink-muted)" font-size="10.5" data-i18n="diagBoxKeySub">OS Keychain / 0600 JSON</text>
+
+              <rect x="224" y="210" width="179" height="54" rx="6" fill="var(--accent-soft)" stroke="var(--border)" stroke-width="1" />
+              <text x="313" y="230" text-anchor="middle" fill="var(--ink)" font-size="12" font-weight="650" data-i18n="diagBoxValTitle">BigInt Validation</text>
+              <text x="313" y="246" text-anchor="middle" fill="var(--ink-muted)" font-size="10.5" class="svg-mono">validation.mjs</text>
+              <text x="313" y="259" text-anchor="middle" fill="var(--ink-muted)" font-size="10.5" data-i18n="diagBoxValSub">Scale &amp; Slippage Check</text>
+
+              <rect x="416" y="210" width="179" height="54" rx="6" fill="var(--accent-soft)" stroke="var(--border)" stroke-width="1" />
+              <text x="505" y="230" text-anchor="middle" fill="var(--ink)" font-size="12" font-weight="650" data-i18n="diagBoxAuthTitle">Auth V1 Signing</text>
+              <text x="505" y="246" text-anchor="middle" fill="var(--ink-muted)" font-size="10.5" class="svg-mono">auth.mjs</text>
+              <text x="505" y="259" text-anchor="middle" fill="var(--ink-muted)" font-size="10.5" data-i18n="diagBoxAuthSub">HMAC-SHA256 &amp; X-Stamp</text>
+
+              <rect x="608" y="210" width="180" height="54" rx="6" fill="var(--accent-soft)" stroke="var(--border)" stroke-width="1" />
+              <text x="698" y="230" text-anchor="middle" fill="var(--ink)" font-size="12" font-weight="650" data-i18n="diagBoxRateTitle">Rate Limit &amp; Errors</text>
+              <text x="698" y="246" text-anchor="middle" fill="var(--ink-muted)" font-size="10.5" class="svg-mono">rate-limiter + errors</text>
+              <text x="698" y="259" text-anchor="middle" fill="var(--ink-muted)" font-size="10.5" data-i18n="diagBoxRateSub">3/500ms · 60/10s · Hints</text>
+
+              <!-- Row 2C: Transport -->
+              <rect x="32" y="278" width="370" height="48" rx="6" fill="var(--surface)" stroke="var(--border)" stroke-width="1" />
+              <text x="217" y="298" text-anchor="middle" fill="var(--ink)" font-size="12.5" font-weight="650" data-i18n="diagRestTitle">REST Client (9 Public + 17 Private)</text>
+              <text x="217" y="315" text-anchor="middle" fill="var(--ink-muted)" font-size="10.5" data-i18n="diagRestSub">server/client.mjs · Idempotency IDs · GET-only 429 retry</text>
+
+              <rect x="418" y="278" width="370" height="48" rx="6" fill="var(--surface)" stroke="var(--border)" stroke-width="1" />
+              <text x="603" y="298" text-anchor="middle" fill="var(--ink)" font-size="12.5" font-weight="650" data-i18n="diagWsTitle">Pure Node RFC 6455 TLS WebSocket</text>
+              <text x="603" y="315" text-anchor="middle" fill="var(--ink-muted)" font-size="10.5" data-i18n="diagWsSub">server/ws-client.mjs · HTTP/1.1 ALPN · Type 114 / 151</text>
+
+              <!-- Connectors 2 -> 3 -->
+              <line x1="217" y1="344" x2="217" y2="378" stroke="var(--accent)" stroke-width="2" marker-start="url(#arrow-start)" marker-end="url(#arrow-end)" />
+              <rect x="139" y="352" width="156" height="18" rx="4" fill="var(--surface)" stroke="var(--accent)" stroke-width="1" />
+              <text x="217" y="365" text-anchor="middle" fill="var(--ink)" font-size="10.5" font-weight="600" class="svg-mono">HTTPS + HMAC-SHA256</text>
+
+              <line x1="603" y1="344" x2="603" y2="378" stroke="var(--accent)" stroke-width="2" marker-start="url(#arrow-start)" marker-end="url(#arrow-end)" />
+              <rect x="528" y="352" width="150" height="18" rx="4" fill="var(--surface)" stroke="var(--accent)" stroke-width="1" />
+              <text x="603" y="365" text-anchor="middle" fill="var(--ink)" font-size="10.5" font-weight="600" class="svg-mono">WSS TLS HTTP/1.1 ALPN</text>
+
+              <!-- Tier 3: Exchange -->
+              <rect x="16" y="380" width="386" height="62" rx="8" fill="var(--surface)" stroke="var(--border)" stroke-width="1.5" />
+              <text x="209" y="405" text-anchor="middle" fill="var(--ink)" font-size="13.5" font-weight="700" data-i18n="diagApiTitle">BtcTurk Global REST API</text>
+              <text x="209" y="425" text-anchor="middle" fill="var(--accent)" font-size="12" class="svg-mono">https://api.global.btcturk.com</text>
+
+              <rect x="418" y="380" width="386" height="62" rx="8" fill="var(--surface)" stroke="var(--border)" stroke-width="1.5" />
+              <text x="611" y="405" text-anchor="middle" fill="var(--ink)" font-size="13.5" font-weight="700" data-i18n="diagWssTitle">BtcTurk Global WebSocket API</text>
+              <text x="611" y="425" text-anchor="middle" fill="var(--accent)" font-size="12" class="svg-mono">wss://ws.global.btcturk.com</text>
+            </svg>
+          </div>
+          <figcaption id="arch-caption" data-i18n="archCaption">
+            API secrets never leave your machine and never enter the LLM context: requests are validated and signed locally before talking directly to BtcTurk Global.
+          </figcaption>
+        </figure>
+
+        <h3 data-i18n="whyHeading">Why an MCP Server Instead of Scripts or a Standalone CLI?</h3>
+        <p data-i18n="whyIntro">
+          A standalone CLI paired with an agent skill can work if you only run terminal-enabled coding agents. For a real-money exchange API shared across desktop and IDE clients, an MCP server closes five critical gaps:
+        </p>
+
+        <div tabindex="0" role="region" aria-labelledby="why-caption" class="table-wrapper">
+          <table id="why-table">
+            <caption id="why-caption" data-i18n="whyCaption">Prompt + Scripts vs. Standalone CLI vs. MCP Server</caption>
+            <thead>
+              <tr>
+                <th scope="col" data-i18n="whyCol1">Requirement</th>
+                <th scope="col" data-i18n="whyCol2">Prompt + Scripts</th>
+                <th scope="col" data-i18n="whyCol3">Standalone CLI</th>
+                <th scope="col" data-i18n="whyCol4">MCP Server</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row" data-i18n="whyR1Title">API Secret Isolation</th>
+                <td data-i18n="whyR1P">Secret risks leaking into shell args or logs</td>
+                <td data-i18n="whyR1C">Keychain isolated in local binary</td>
+                <td data-i18n="whyR1M">Keychain isolated; LLM never sees secret</td>
+              </tr>
+              <tr>
+                <th scope="row" data-i18n="whyR2Title">Hard Safety Rails</th>
+                <td data-i18n="whyR2P">Prompt-only rules can be misread or bypassed</td>
+                <td data-i18n="whyR2C">Enforced in code per invocation</td>
+                <td data-i18n="whyR2M">Mandatory BigInt validation, notional cap, withdrawal lock</td>
+              </tr>
+              <tr>
+                <th scope="row" data-i18n="whyR3Title">Shell-less Desktop Apps</th>
+                <td data-i18n="whyR3P">Unavailable without terminal access</td>
+                <td data-i18n="whyR3C">Requires shell execution tool</td>
+                <td data-i18n="whyR3M">Works natively in Claude Desktop (.mcpb) &amp; 10+ hosts</td>
+              </tr>
+              <tr>
+                <th scope="row" data-i18n="whyR4Title">In-Memory State</th>
+                <td data-i18n="whyR4P">None; easy to hit 429 limits</td>
+                <td data-i18n="whyR4C">Fresh process each run; no shared limiter</td>
+                <td data-i18n="whyR4M">Persistent exchangeinfo cache, monotonic X-Stamp &amp; limiter</td>
+              </tr>
+              <tr>
+                <th scope="row" data-i18n="whyR5Title">Tool Schema &amp; Approvals</th>
+                <td data-i18n="whyR5P">Free-form shell strings</td>
+                <td data-i18n="whyR5C">Flag parsing only; host cannot tell read vs. trade</td>
+                <td data-i18n="whyR5M">Strict JSON Schema + readOnlyHint / destructiveHint metadata</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
       <section class="section" id="step-prereq">
-        <h2 data-i18n="s1Heading">1. Prerequisites</h2>
+        <h2 data-i18n="s1Heading">2. Prerequisites</h2>
         <ul>
           <li data-i18n="s1Item1">Node.js 20.0.0 or newer (uses built-in Node modules only — no npm install required).</li>
           <li data-i18n="s1Item2">Public endpoints (tickers, order books, trades, exchange info, channels, public WebSocket) work without any account or API key.</li>
@@ -816,7 +1022,7 @@
       </section>
 
       <section class="section" id="step-apikey">
-        <h2 data-i18n="s2Heading">2. Optional: Create an API Key &amp; Choose Permissions</h2>
+        <h2 data-i18n="s2Heading">3. Optional: Create an API Key &amp; Choose Permissions</h2>
         <p data-i18n="s2Intro">
           For account balances, open orders, trading, or private WebSocket streams: log in at global.btcturk.com first, then open global.btcturk.com/account/api-access.
         </p>
@@ -868,7 +1074,7 @@
       </section>
 
       <section class="section" id="step-builder">
-        <h2 data-i18n="s3Heading">3. Configure Credentials &amp; Generate Install Commands</h2>
+        <h2 data-i18n="s3Heading">4. Configure Credentials &amp; Generate Install Commands</h2>
         <p data-i18n="s3Intro">
           Pick your agent platform and safety options below to generate ready-to-run commands. Credentials are saved once into your OS keychain (with 0600 file fallback) and shared across all platforms.
         </p>
@@ -934,7 +1140,7 @@
       </section>
 
       <section class="section" id="step-verify">
-        <h2 data-i18n="s4Heading">4. Verify &amp; Run Your First Agent Prompt</h2>
+        <h2 data-i18n="s4Heading">5. Verify &amp; Run Your First Agent Prompt</h2>
         <div class="cmd-block">
           <div class="cmd-head">
             <span class="cmd-label" data-i18n="cmdVerifyTitle">Terminal verification (offline + live public REST/WS)</span>
@@ -988,7 +1194,7 @@
       </section>
 
       <section class="section" id="step-rules">
-        <h2 data-i18n="s5Heading">5. Critical Trading Rules &amp; Troubleshooting</h2>
+        <h2 data-i18n="s5Heading">6. Critical Trading Rules &amp; Troubleshooting</h2>
         <div class="callout callout-warn">
           <p data-i18n="marketBuyWarn">
             Market BUY quantity is measured in the quote currency (denominatorScale, e.g. USDT on BTCUSDT). Market SELL and all LIMIT orders measure quantity in the base currency (numeratorScale, e.g. BTC). Stop orders (stoplimit, stopmarket) are rejected by the API with code 1134.
@@ -1053,23 +1259,82 @@
           themeToDark: "Dark mode",
           themeToLight: "Light mode",
           tocTitle: "Setup Steps",
-          toc1: "1. Prerequisites",
-          toc2: "2. API Key & Permissions",
-          toc3: "3. Platform Installer Builder",
-          toc4: "4. Verify & First Prompt",
-          toc5: "5. Rules & Troubleshooting",
+          toc0: "1. Overview & Architecture",
+          toc1: "2. Prerequisites",
+          toc2: "3. API Key & Permissions",
+          toc3: "4. Platform Installer Builder",
+          toc4: "5. Verify & First Prompt",
+          toc5: "6. Rules & Troubleshooting",
           pageHeading: "Install & Trade on BtcTurk Global",
           pageLead: "Zero-dependency MCP server and cross-platform plugin built strictly from the BtcTurk Global API documentation. Works for public market data without keys, or full spot trading with OS keychain protection.",
           unofficialNote: "Unofficial community open-source project — not affiliated with or endorsed by BtcTurk.",
           docTruth: "Authoritative API docs:",
-          s1Heading: "1. Prerequisites",
+          s0Heading: "1. What This MCP Server Does & Architecture",
+          s0Intro: "This local MCP server acts as a zero-dependency Node.js (>= 20) bridge between AI agent hosts and the BtcTurk Global API, exposing 29 structured tools, 3 API reference resources, and 4 guided trading/analysis prompts.",
+          s0Cap1: "Public Market Data (no key needed): Fetch tickers, order books, recent trades, pair limits (exchangeinfo), crypto channels, and server time.",
+          s0Cap2: "Account & History: Inspect balances, open and historical orders, confirmed trade/crypto ledgers, daily volumes, and NTP clock-sync diagnostics.",
+          s0Cap3: "Pre-Trade Validation & Spot Orders: Validate orders locally with BigInt precision (scale, minExchangeValue, maxPrice/minPrice, market-buy quote rule, 1134 stop-order check) and simulate order-book slippage before placing or cancelling orders.",
+          s0Cap4: "Crypto Wallet & Withdrawals (disabled by default): Read deposit/whitelisted addresses and optionally enable withdrawals via BTCTURK_ALLOW_WITHDRAWALS=true.",
+          s0Cap5: "Realtime WebSocket & Built-in Docs: Connect over pure Node.js RFC 6455 TLS (HTTP/1.1 ALPN) for public tickers/orderbooks and authenticated type-114 account events.",
+          archHeading: "Architecture Diagram",
+          archSvgTitle: "BtcTurk Global MCP Server Architecture",
+          archSvgDesc: "Three-tier local bridge showing AI agent hosts communicating over JSON-RPC stdio with the Node.js MCP server, security/validation guardrails, and direct HTTPS/WebSocket connections to BtcTurk Global API.",
+          diagTier1Title: "1. AI Agent Hosts & Containers",
+          diagTier1Line1: "Claude Desktop (.mcpb) · Claude Code / Cowork · Antigravity · Gemini CLI · Cursor · VS Code",
+          diagTier1Line2: "Codex CLI · Windsurf · Cline · Zed · Read-only Alpine Docker (node:24-alpine)",
+          diagTier2Title: "2. Local MCP Server (Zero-Dependency Node.js >= 20)",
+          diagStdioTitle: "MCP Stdio Protocol Layer",
+          diagSurfaceTitle: "29 Tools · 3 Resources · 4 Prompts",
+          diagBoxKeyTitle: "Keychain & Caps",
+          diagBoxKeySub: "OS Keychain / 0600 JSON",
+          diagBoxValTitle: "BigInt Validation",
+          diagBoxValSub: "Scale & Slippage Check",
+          diagBoxAuthTitle: "Auth V1 Signing",
+          diagBoxAuthSub: "HMAC-SHA256 & X-Stamp",
+          diagBoxRateTitle: "Rate Limit & Errors",
+          diagBoxRateSub: "3/500ms · 60/10s · Hints",
+          diagRestTitle: "REST Client (9 Public + 17 Private)",
+          diagRestSub: "server/client.mjs · Idempotency IDs · GET-only 429 retry",
+          diagWsTitle: "Pure Node RFC 6455 TLS WebSocket",
+          diagWsSub: "server/ws-client.mjs · HTTP/1.1 ALPN · Type 114 / 151",
+          diagApiTitle: "BtcTurk Global REST API",
+          diagWssTitle: "BtcTurk Global WebSocket API",
+          archCaption: "API secrets never leave your machine and never enter the LLM context: requests are validated and signed locally before talking directly to BtcTurk Global.",
+          whyHeading: "Why an MCP Server Instead of Scripts or a Standalone CLI?",
+          whyIntro: "A standalone CLI paired with an agent skill can work if you only run terminal-enabled coding agents. For a real-money exchange API shared across desktop and IDE clients, an MCP server closes five critical gaps:",
+          whyCaption: "Prompt + Scripts vs. Standalone CLI vs. MCP Server",
+          whyCol1: "Requirement",
+          whyCol2: "Prompt + Scripts",
+          whyCol3: "Standalone CLI",
+          whyCol4: "MCP Server",
+          whyR1Title: "API Secret Isolation",
+          whyR1P: "Secret risks leaking into shell args or logs",
+          whyR1C: "Keychain isolated in local binary",
+          whyR1M: "Keychain isolated; LLM never sees secret",
+          whyR2Title: "Hard Safety Rails",
+          whyR2P: "Prompt-only rules can be misread or bypassed",
+          whyR2C: "Enforced in code per invocation",
+          whyR2M: "Mandatory BigInt validation, notional cap, withdrawal lock",
+          whyR3Title: "Shell-less Desktop Apps",
+          whyR3P: "Unavailable without terminal access",
+          whyR3C: "Requires shell execution tool",
+          whyR3M: "Works natively in Claude Desktop (.mcpb) & 10+ hosts",
+          whyR4Title: "In-Memory State",
+          whyR4P: "None; easy to hit 429 limits",
+          whyR4C: "Fresh process each run; no shared limiter",
+          whyR4M: "Persistent exchangeinfo cache, monotonic X-Stamp & limiter",
+          whyR5Title: "Tool Schema & Approvals",
+          whyR5P: "Free-form shell strings",
+          whyR5C: "Flag parsing only; host cannot tell read vs. trade",
+          whyR5M: "Strict JSON Schema + readOnlyHint / destructiveHint metadata",
+          s1Heading: "2. Prerequisites",
           s1Item1: "Node.js 20.0.0 or newer (uses built-in Node modules only — no npm install required).",
           s1Item2: "Public endpoints (tickers, order books, trades, exchange info, channels, public WebSocket) work without any account or API key.",
           s1Item3: "Optional: Colima or Docker if you prefer running inside a read-only Alpine Linux container.",
           s1CmdLabel: "Check Node version",
           copyBtn: "Copy",
           copiedBtn: "Copied",
-          s2Heading: "2. Optional: Create an API Key & Choose Permissions",
+          s2Heading: "3. Optional: Create an API Key & Choose Permissions",
           s2Intro: "For account balances, open orders, trading, or private WebSocket streams: log in at global.btcturk.com first, then open global.btcturk.com/account/api-access.",
           s2RedirectNote: "If you open the API Access URL before signing in, the site lands on the home page after login. Open the API Access URL again once signed in.",
           permCaption: "BtcTurk Global API Key Permission Groups",
@@ -1081,7 +1346,7 @@
           permUse3: "Fill history, confirmed crypto ledger, and daily volumes",
           permUse4: "Realtime balance, match, and trade pushes",
           permUse5: "Address lookups and withdrawals (keep off unless needed; disabled in plugin by default)",
-          s3Heading: "3. Configure Credentials & Generate Install Commands",
+          s3Heading: "4. Configure Credentials & Generate Install Commands",
           s3Intro: "Pick your agent platform and safety options below to generate ready-to-run commands. Credentials are saved once into your OS keychain (with 0600 file fallback) and shared across all platforms.",
           legendPlatform: "Target Agent Platform",
           labelRepoPath: "Repository directory path",
@@ -1092,7 +1357,7 @@
           optNoKeychain: "Use 0600 JSON file only (--no-keychain)",
           cmdConfigureTitle: "Step A — Save API credentials (optional for public data)",
           cmdInstallTitle: "Step B — Install into selected platform",
-          s4Heading: "4. Verify & Run Your First Agent Prompt",
+          s4Heading: "5. Verify & Run Your First Agent Prompt",
           cmdVerifyTitle: "Terminal verification (offline + live public REST/WS)",
           cmdPromptTitle: "First prompt to send inside your agent app",
           statusCaption: "Platform Verification Status",
@@ -1107,7 +1372,7 @@
           st3Note: "Packed with PNG icon and user_config form",
           st4: "Manifests & installer tested offline; host UI unverified",
           st4Note: "Load in your target app to verify host discovery",
-          s5Heading: "5. Critical Trading Rules & Troubleshooting",
+          s5Heading: "6. Critical Trading Rules & Troubleshooting",
           marketBuyWarn: "Market BUY quantity is measured in the quote currency (denominatorScale, e.g. USDT on BTCUSDT). Market SELL and all LIMIT orders measure quantity in the base currency (numeratorScale, e.g. BTC). Stop orders (stoplimit, stopmarket) are rejected by the API with code 1134.",
           acc1Title: "HTTP 401 Unauthorized — 5-step checklist",
           acc1Item1: "Check that X-PCK, X-Stamp, and X-Signature headers are present (handled automatically when both key and secret are loaded from the same source).",
@@ -1138,23 +1403,82 @@
           themeToDark: "Koyu tema",
           themeToLight: "Açık tema",
           tocTitle: "Kurulum Adımları",
-          toc1: "1. Ön Gereksinimler",
-          toc2: "2. API Anahtarı & İzinler",
-          toc3: "3. Platform Kurulum Oluşturucu",
-          toc4: "4. Doğrulama & İlk Komut",
-          toc5: "5. Kurallar & Sorun Giderme",
+          toc0: "1. Ne Yapar & Mimari",
+          toc1: "2. Ön Gereksinimler",
+          toc2: "3. API Anahtarı & İzinler",
+          toc3: "4. Platform Kurulum Oluşturucu",
+          toc4: "5. Doğrulama & İlk Komut",
+          toc5: "6. Kurallar & Sorun Giderme",
           pageHeading: "BtcTurk Global Kurulum ve İşlem Rehberi",
           pageLead: "BtcTurk Global API dokümantasyonundan birebir geliştirilen sıfır bağımlılıklı MCP sunucusu ve çoklu platform eklentisi. Public veriler için anahtar gerekmez; işlem için OS Keychain desteği sunar.",
           unofficialNote: "Resmi olmayan, topluluk tarafından geliştirilen açık kaynaklı projedir — BtcTurk ile resmi bir bağı yoktur.",
           docTruth: "Yetkili API dokümanı:",
-          s1Heading: "1. Ön Gereksinimler",
+          s0Heading: "1. Bu MCP Sunucusu Ne Yapar ve Mimarisi",
+          s0Intro: "Bu yerel MCP sunucusu, yapay zeka ajan uygulamaları ile BtcTurk Global API arasında çalışan sıfır bağımlılıklı bir Node.js (>= 20) köprüsüdür; 29 araç, 3 API referans kaynağı ve 4 rehberli işlem/analiz promptu sunar.",
+          s0Cap1: "Public Piyasa Verileri (anahtar gerekmez): Parite fiyatları (ticker), emir defteri, son işlemler, parite sınırları (exchangeinfo), kripto ağ kanalları ve sunucu saati.",
+          s0Cap2: "Hesap ve Geçmiş: Bakiyeler, açık ve geçmiş emirler, onaylı işlem/kripto hareketleri, günlük hacimler ve NTP saat senkronu teşhisi.",
+          s0Cap3: "Ön Kontrol ve Spot Emirler: Emir göndermeden veya iptal etmeden önce BigInt hassasiyetinde yerel doğrulama (scale, minExchangeValue, maxPrice/minPrice, market alımda quote kuralı, 1134 stop-emir engeli) ve canlı emir defterinden slippage hesabı.",
+          s0Cap4: "Kripto Cüzdan ve Çekim (varsayılan kapalı): Yatırma ve kayıtlı çekim adreslerini okuma; yalnızca BTCTURK_ALLOW_WITHDRAWALS=true ile açıkça izin verilirse çekim talebi oluşturma.",
+          s0Cap5: "Gerçek Zamanlı WebSocket ve Yerleşik Dokümanlar: Saf Node.js RFC 6455 TLS (HTTP/1.1 ALPN) üzerinden public fiyat/emir defteri ve tip-114 kimlik doğrulamalı hesap akışları.",
+          archHeading: "Genel Mimari Diyagramı",
+          archSvgTitle: "BtcTurk Global MCP Sunucusu Mimarisi",
+          archSvgDesc: "Yapay zeka ajan istemcilerinin JSON-RPC stdio ile Node.js MCP sunucusuna, güvenlik/doğrulama katmanlarına ve doğrudan BtcTurk Global HTTPS/WebSocket uç noktalarına bağlanan üç katmanlı mimarisi.",
+          diagTier1Title: "1. AI Ajan Platformları ve Konteynerler",
+          diagTier1Line1: "Claude Desktop (.mcpb) · Claude Code / Cowork · Antigravity · Gemini CLI · Cursor · VS Code",
+          diagTier1Line2: "Codex CLI · Windsurf · Cline · Zed · Salt-okunur Alpine Docker (node:24-alpine)",
+          diagTier2Title: "2. Yerel MCP Sunucusu (Sıfır Bağımlılıklı Node.js >= 20)",
+          diagStdioTitle: "MCP Stdio Protokol Katmanı",
+          diagSurfaceTitle: "29 Araç · 3 Kaynak · 4 Prompt",
+          diagBoxKeyTitle: "Keychain & Sınırlar",
+          diagBoxKeySub: "OS Keychain / 0600 JSON",
+          diagBoxValTitle: "BigInt Doğrulama",
+          diagBoxValSub: "Hassasiyet & Slippage",
+          diagBoxAuthTitle: "Auth V1 İmzalama",
+          diagBoxAuthSub: "HMAC-SHA256 & X-Stamp",
+          diagBoxRateTitle: "Hız Limiti & Hatalar",
+          diagBoxRateSub: "3/500ms · 60/10s · İpuçları",
+          diagRestTitle: "REST İstemcisi (9 Public + 17 Private)",
+          diagRestSub: "server/client.mjs · Idempotency ID · Yalnızca GET 429 tekrarı",
+          diagWsTitle: "Saf Node RFC 6455 TLS WebSocket",
+          diagWsSub: "server/ws-client.mjs · HTTP/1.1 ALPN · Tip 114 / 151",
+          diagApiTitle: "BtcTurk Global REST API",
+          diagWssTitle: "BtcTurk Global WebSocket API",
+          archCaption: "API gizli anahtarları cihazından çıkmaz ve LLM bağlamına girmez: tüm istekler yerelde doğrulanıp imzalanarak doğrudan BtcTurk Global sunucularına gider.",
+          whyHeading: "Neden Script veya Bağımsız CLI Yerine MCP Sunucusu?",
+          whyIntro: "Yalnızca terminal erişimi olan kodlama ajanlarında bağımsız bir CLI + Skill ikilisi de çalışabilir. Ancak masaüstü ve IDE istemcilerinde paylaşılan, gerçek bakiyeyle çalışan bir borsa API'sinde MCP sunucusu beş kritik boşluğu kapatır:",
+          whyCaption: "Prompt + Scriptler vs. Bağımsız CLI vs. MCP Sunucusu",
+          whyCol1: "Gereksinim",
+          whyCol2: "Prompt + Script",
+          whyCol3: "Bağımsız CLI",
+          whyCol4: "MCP Sunucusu",
+          whyR1Title: "API Anahtarı İzolasyonu",
+          whyR1P: "Secret komut satırına veya loglara sızabilir",
+          whyR1C: "Yerel ikili dosyada Keychain'den okunur",
+          whyR1M: "Keychain izole; LLM secret değerini asla görmez",
+          whyR2Title: "Deterministik Frenler",
+          whyR2P: "Salt prompt kuralları modelce atlanabilir",
+          whyR2C: "Her çağrıda kodla zorunlu tutulur",
+          whyR2M: "Zorunlu BigInt doğrulama, tutar limiti ve çekim kilidi",
+          whyR3Title: "Shell Olmayan Uygulamalar",
+          whyR3P: "Terminal erişimi yoksa kullanılamaz",
+          whyR3C: "Kabuk çalıştırma aracı gerektirir",
+          whyR3M: "Claude Desktop (.mcpb) dahil 10+ istemcide yerel çalışır",
+          whyR4Title: "Süreç İçi Bellek",
+          whyR4P: "Yok; 429 hız limitine takılmak kolaydır",
+          whyR4C: "Her çağrı yeni süreç; ortak limiter yok",
+          whyR4M: "Sürekli exchangeinfo önbelleği, monotonik X-Stamp ve limiter",
+          whyR5Title: "Araç Şeması & Onaylar",
+          whyR5P: "Serbest metin kabuk komutları",
+          whyR5C: "Yalnızca CLI bayrakları; istemci okuma/işlem ayıramaz",
+          whyR5M: "Katı JSON Schema + readOnlyHint / destructiveHint bilgisi",
+          s1Heading: "2. Ön Gereksinimler",
           s1Item1: "Node.js 20.0.0 veya üzeri (yalnızca yerleşik Node modüllerini kullanır — npm install gerekmez).",
           s1Item2: "Public endpoint'ler (fiyatlar, emir defteri, son işlemler, parite bilgileri, ağ kanalları, public WebSocket) hesap veya API anahtarı olmadan çalışır.",
           s1Item3: "İsteğe bağlı: Salt-okunur Alpine Linux konteynerinde çalıştırmak için Colima veya Docker.",
           s1CmdLabel: "Node sürümünü kontrol et",
           copyBtn: "Kopyala",
           copiedBtn: "Kopyalandı",
-          s2Heading: "2. İsteğe Bağlı: API Anahtarı Oluşturma ve İzin Grupları",
+          s2Heading: "3. İsteğe Bağlı: API Anahtarı Oluşturma ve İzin Grupları",
           s2Intro: "Bakiye, açık emirler, al/sat veya private WebSocket için önce global.btcturk.com üzerinden giriş yap, ardından global.btcturk.com/account/api-access sayfasını aç.",
           s2RedirectNote: "Giriş yapmadan önce API Erişim linkini açarsan giriş sonrasında ana sayfaya yönlendirilirsin. Giriş yaptıktan sonra linki tekrar aç.",
           permCaption: "BtcTurk Global API Anahtarı İzin Grupları",
@@ -1166,7 +1490,7 @@
           permUse3: "İşlem geçmişi, onaylı kripto hareketleri ve günlük hacimler",
           permUse4: "Gerçek zamanlı bakiye, eşleşme ve işlem bildirimleri",
           permUse5: "Adres sorgulama ve kripto çekimi (gerekmiyorsa kapalı tut; eklentide varsayılan kapalıdır)",
-          s3Heading: "3. Kimlik Bilgilerini Kaydet ve Kurulum Komutunu Oluştur",
+          s3Heading: "4. Kimlik Bilgilerini Kaydet ve Kurulum Komutunu Oluştur",
           s3Intro: "Aşağıdan kullandığın ajan platformunu ve güvenlik seçeneklerini seçerek hazır komutları üret. Anahtarlar bir kez işletim sistemi keychain'ine (veya 0600 dosyaya) kaydedilir ve tüm platformlarda paylaşılır.",
           legendPlatform: "Hedef Ajan Platformu",
           labelRepoPath: "Proje klasörü yolu",
@@ -1177,7 +1501,7 @@
           optNoKeychain: "Yalnızca 0600 JSON dosyası kullan (--no-keychain)",
           cmdConfigureTitle: "Adım A — API bilgilerini kaydet (public veriler için isteğe bağlı)",
           cmdInstallTitle: "Adım B — Seçili platforma kur",
-          s4Heading: "4. Kurulumu Doğrula ve İlk Komutu Gönder",
+          s4Heading: "5. Kurulumu Doğrula ve İlk Komutu Gönder",
           cmdVerifyTitle: "Terminal doğrulaması (çevrimdışı testler + canlı public REST/WS)",
           cmdPromptTitle: "Ajan uygulamasının içinde göndereceğin ilk komut",
           statusCaption: "Platform Doğrulama Durumu",
@@ -1192,7 +1516,7 @@
           st3Note: "PNG ikon ve user_config formu ile paketlendi",
           st4: "Manifestler ve kurulum aracı çevrimdışı test edildi; UI denenmedi",
           st4Note: "Hedef uygulamanı yeniden başlatarak araç keşfini doğrula",
-          s5Heading: "5. Kritik İşlem Kuralları ve Sorun Giderme",
+          s5Heading: "6. Kritik İşlem Kuralları ve Sorun Giderme",
           marketBuyWarn: "Market BUY emrinde quantity quote para birimi cinsindendir (denominatorScale, ör. BTCUSDT'de USDT). Market SELL ve tüm LIMIT emirlerde quantity baz varlıktır (numeratorScale, ör. BTC). Stop emirler (stoplimit, stopmarket) API tarafından 1134 koduyla reddedilir.",
           acc1Title: "HTTP 401 Unauthorized — 5 adımlı kontrol listesi",
           acc1Item1: "X-PCK, X-Stamp ve X-Signature başlıklarının gönderildiğini doğrula (key ve secret aynı kaynaktan okunduğunda otomatik üretilir).",
@@ -1339,6 +1663,11 @@
         const statusTable = document.getElementById('status-table');
         statusTable.style.setProperty('--label-2', `"${dict.statusCol2}"`);
         statusTable.style.setProperty('--label-3', `"${dict.statusCol3}"`);
+
+        const whyTable = document.getElementById('why-table');
+        whyTable.style.setProperty('--label-2', `"${dict.whyCol2}"`);
+        whyTable.style.setProperty('--label-3', `"${dict.whyCol3}"`);
+        whyTable.style.setProperty('--label-4', `"${dict.whyCol4}"`);
 
         if (persist) {
           try { localStorage.setItem('btcturk-setup-lang', currentLang); } catch {}
