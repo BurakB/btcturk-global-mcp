@@ -40,7 +40,7 @@ ENTRYPOINT ["node", "/app/server/index.mjs"]
 FROM runtime AS test
 
 USER root
-COPY Dockerfile compose.yaml ./
+COPY Dockerfile compose.yaml .gitattributes ./
 COPY test ./test
 USER node
 

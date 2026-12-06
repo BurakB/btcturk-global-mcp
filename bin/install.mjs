@@ -61,6 +61,7 @@ export function parseArgs(argv) {
     useKeychain: true,
     help: false,
     homeDir: os.homedir(),
+    homeDirOverridden: false,
     credentialsFile: '',
     apiKey: '',
     apiSecret: '',
@@ -81,10 +82,19 @@ export function parseArgs(argv) {
     else if (arg === '--api-secret-stdin') opts.apiSecretStdin = true;
     else if (arg === '--target' && argv[i + 1]) opts.target = argv[++i];
     else if (arg.startsWith('--target=')) opts.target = arg.slice('--target='.length);
-    else if (arg === '--home-dir' && argv[i + 1]) opts.homeDir = path.resolve(argv[++i]);
-    else if (arg.startsWith('--home-dir=')) opts.homeDir = path.resolve(arg.slice('--home-dir='.length));
-    else if (arg === '--config-dir' && argv[i + 1]) opts.homeDir = path.resolve(argv[++i]);
-    else if (arg.startsWith('--config-dir=')) opts.homeDir = path.resolve(arg.slice('--config-dir='.length));
+    else if (arg === '--home-dir' && argv[i + 1]) {
+      opts.homeDir = path.resolve(argv[++i]);
+      opts.homeDirOverridden = true;
+    } else if (arg.startsWith('--home-dir=')) {
+      opts.homeDir = path.resolve(arg.slice('--home-dir='.length));
+      opts.homeDirOverridden = true;
+    } else if (arg === '--config-dir' && argv[i + 1]) {
+      opts.homeDir = path.resolve(argv[++i]);
+      opts.homeDirOverridden = true;
+    } else if (arg.startsWith('--config-dir=')) {
+      opts.homeDir = path.resolve(arg.slice('--config-dir='.length));
+      opts.homeDirOverridden = true;
+    }
     else if (arg === '--credentials-file' && argv[i + 1]) opts.credentialsFile = path.resolve(argv[++i]);
     else if (arg.startsWith('--credentials-file=')) opts.credentialsFile = path.resolve(arg.slice('--credentials-file='.length));
     else if (arg === '--api-key' && argv[i + 1]) opts.apiKey = argv[++i];
@@ -112,11 +122,12 @@ export function parseArgs(argv) {
   return opts;
 }
 
-function getPlatformConfigPath(target, homeDir, platform = process.platform) {
+export function getPlatformConfigPath(target, homeDir, platform = process.platform, homeDirOverridden = false) {
+  const winAppData = (homeDirOverridden ? '' : process.env.APPDATA) || path.join(homeDir, 'AppData', 'Roaming');
   switch (target) {
     case 'claude-desktop':
       if (platform === 'darwin') return path.join(homeDir, 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json');
-      if (platform === 'win32') return path.join(process.env.APPDATA || path.join(homeDir, 'AppData', 'Roaming'), 'Claude', 'claude_desktop_config.json');
+      if (platform === 'win32') return path.join(winAppData, 'Claude', 'claude_desktop_config.json');
       return path.join(homeDir, '.config', 'Claude', 'claude_desktop_config.json');
     case 'claude-code':
       return path.join(homeDir, '.claude.json');
@@ -124,7 +135,7 @@ function getPlatformConfigPath(target, homeDir, platform = process.platform) {
       return path.join(homeDir, '.cursor', 'mcp.json');
     case 'vscode':
       if (platform === 'darwin') return path.join(homeDir, 'Library', 'Application Support', 'Code', 'User', 'mcp.json');
-      if (platform === 'win32') return path.join(process.env.APPDATA || path.join(homeDir, 'AppData', 'Roaming'), 'Code', 'User', 'mcp.json');
+      if (platform === 'win32') return path.join(winAppData, 'Code', 'User', 'mcp.json');
       return path.join(homeDir, '.config', 'Code', 'User', 'mcp.json');
     case 'gemini':
       return path.join(homeDir, '.gemini', 'settings.json');
@@ -139,7 +150,7 @@ function getPlatformConfigPath(target, homeDir, platform = process.platform) {
         return path.join(homeDir, 'Library', 'Application Support', 'Code', 'User', 'globalStorage', 'saoudrizwan.claude-dev', 'settings', 'cline_mcp_settings.json');
       }
       if (platform === 'win32') {
-        return path.join(process.env.APPDATA || path.join(homeDir, 'AppData', 'Roaming'), 'Code', 'User', 'globalStorage', 'saoudrizwan.claude-dev', 'settings', 'cline_mcp_settings.json');
+        return path.join(winAppData, 'Code', 'User', 'globalStorage', 'saoudrizwan.claude-dev', 'settings', 'cline_mcp_settings.json');
       }
       return path.join(homeDir, '.config', 'Code', 'User', 'globalStorage', 'saoudrizwan.claude-dev', 'settings', 'cline_mcp_settings.json');
     case 'zed':
@@ -632,7 +643,7 @@ async function main() {
     return;
   }
 
-  const configPath = getPlatformConfigPath(opts.target, opts.homeDir);
+  const configPath = getPlatformConfigPath(opts.target, opts.homeDir, process.platform, opts.homeDirOverridden);
   let result;
 
   if (opts.target === 'antigravity') {

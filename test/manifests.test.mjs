@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
-import { atomicWriteWithBackup, shellQuote } from '../bin/install.mjs';
+import { atomicWriteWithBackup, getPlatformConfigPath, parseArgs, shellQuote } from '../bin/install.mjs';
 import { packMcpb } from '../scripts/pack-mcpb.mjs';
 
 function readZipEntries(buf) {
@@ -135,7 +135,7 @@ test('Antigravity rules/AGENTS.md has no frontmatter and all skills have YAML fr
 
   for (const skillName of ['btcturk-global-trading', 'btcturk-global-market-analysis', 'btcturk-global-setup']) {
     const skillText = fs.readFileSync(path.join(REPO_ROOT, 'skills', skillName, 'SKILL.md'), 'utf8');
-    assert.match(skillText, /^---\nname:\s+\S+\ndescription:\s+.+\n---/s);
+    assert.match(skillText, /^---\r?\nname:\s+\S+\r?\ndescription:\s+.+\r?\n---/s);
   }
 });
 
@@ -200,8 +200,28 @@ test('Universal installer writes self-contained Antigravity copy, user-level VS 
     assert.equal(repoVscodeAfter, repoVscodeBefore);
     const vscodeUserPath = process.platform === 'darwin'
       ? path.join(tmpHome, 'Library', 'Application Support', 'Code', 'User', 'mcp.json')
-      : path.join(tmpHome, '.config', 'Code', 'User', 'mcp.json');
+      : process.platform === 'win32'
+        ? path.join(tmpHome, 'AppData', 'Roaming', 'Code', 'User', 'mcp.json')
+        : path.join(tmpHome, '.config', 'Code', 'User', 'mcp.json');
     assert.ok(fs.existsSync(vscodeUserPath));
+    assert.equal(parseArgs([]).homeDirOverridden, false);
+    assert.equal(parseArgs(['--home-dir', tmpHome]).homeDirOverridden, true);
+    assert.equal(parseArgs([`--config-dir=${tmpHome}`]).homeDirOverridden, true);
+    const prevAppData = process.env.APPDATA;
+    try {
+      process.env.APPDATA = path.join(tmpHome, 'HostRealAppData');
+      assert.equal(
+        getPlatformConfigPath('vscode', tmpHome, 'win32', true),
+        path.join(tmpHome, 'AppData', 'Roaming', 'Code', 'User', 'mcp.json')
+      );
+      assert.equal(
+        getPlatformConfigPath('vscode', tmpHome, 'win32', false),
+        path.join(tmpHome, 'HostRealAppData', 'Code', 'User', 'mcp.json')
+      );
+    } finally {
+      if (prevAppData === undefined) delete process.env.APPDATA;
+      else process.env.APPDATA = prevAppData;
+    }
     const vscodeUserCfg = JSON.parse(fs.readFileSync(vscodeUserPath, 'utf8'));
     assert.ok(vscodeUserCfg.servers['btcturk-global']);
 
@@ -277,7 +297,7 @@ test('Installer handles JSONC with .bak backup, quoted Codex TOML sections, and 
     const updatedToml = fs.readFileSync(codexPath, 'utf8');
     assert.equal(updatedToml.includes('"btcturk-global"'), false);
     assert.equal(updatedToml.includes('OLD_VAR'), false);
-    assert.match(updatedToml, /# Keep this comment for another server\n\[mcp_servers\.other\]/);
+    assert.match(updatedToml, /# Keep this comment for another server\r?\n\[mcp_servers\.other\]/);
     assert.match(updatedToml, /\[mcp_servers\.btcturk-global\]/);
   } finally {
     fs.rmSync(tmpHome, { recursive: true, force: true });
@@ -430,7 +450,7 @@ test('GitHub Actions workflows, compose.yaml, Dockerfile, and SECURITY.md enforc
   if (fs.existsSync(workflowsDir)) {
     for (const wfRel of ['.github/workflows/ci.yml', '.github/workflows/release.yml']) {
       const wf = fs.readFileSync(path.join(REPO_ROOT, wfRel), 'utf8');
-      assert.match(wf, /^permissions:\n\s+contents:\s*read/m, `${wfRel} must set top-level permissions: contents: read`);
+      assert.match(wf, /^permissions:\r?\n\s+contents:\s*read/m, `${wfRel} must set top-level permissions: contents: read`);
 
       // Every uses: reference must be pinned to a full 40-char commit SHA
       const usesMatches = [...wf.matchAll(/^\s*-\s*uses:\s*([^\s#]+)/gm)];
@@ -446,16 +466,21 @@ test('GitHub Actions workflows, compose.yaml, Dockerfile, and SECURITY.md enforc
         const nextStepBoundary = block.split(/^\s*-\s+(?:uses|run|name):/m)[0];
         assert.match(
           nextStepBoundary,
-          /with:\s*\n\s+persist-credentials:\s*false/,
+          /with:\s*\r?\n\s+persist-credentials:\s*false/,
           `actions/checkout in ${wfRel} must set persist-credentials: false`
         );
       }
     }
   }
 
+  const gitattributes = fs.readFileSync(path.join(REPO_ROOT, '.gitattributes'), 'utf8');
+  assert.match(gitattributes, /^\*\s+text=auto\s+eol=lf\r?$/m);
+  assert.match(gitattributes, /^\*\.png\s+binary\r?$/m);
+  assert.match(gitattributes, /^\*\.mcpb\s+binary\r?$/m);
+
   const compose = fs.readFileSync(path.join(REPO_ROOT, 'compose.yaml'), 'utf8');
   assert.match(compose, /read_only:\s*true/);
-  assert.match(compose, /cap_drop:\s*\n\s*-\s*ALL/);
+  assert.match(compose, /cap_drop:\s*\r?\n\s*-\s*ALL/);
   assert.match(compose, /no-new-privileges:true/);
   assert.match(compose, /pids_limit:\s*64/);
   assert.match(compose, /mem_limit:\s*256m/);
@@ -463,7 +488,7 @@ test('GitHub Actions workflows, compose.yaml, Dockerfile, and SECURITY.md enforc
 
   const dockerfile = fs.readFileSync(path.join(REPO_ROOT, 'Dockerfile'), 'utf8');
   assert.equal(dockerfile.includes('--chown=node:node'), false, 'Dockerfile should keep /app root-owned and immutable');
-  assert.match(dockerfile, /^USER node$/m);
+  assert.match(dockerfile, /^USER node\r?$/m);
 
   const secPolicy = fs.readFileSync(path.join(REPO_ROOT, 'SECURITY.md'), 'utf8');
   assert.match(secPolicy, /redirect:\s*'error'/);
