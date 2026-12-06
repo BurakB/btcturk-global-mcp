@@ -133,6 +133,7 @@ export class BtcTurkGlobalClient {
       requiredPermission = null,
       rawResponse = false,
       allowEnvelopeFailure = false,
+      includeMeta = false,
       _retried429 = false
     } = req;
 
@@ -155,6 +156,17 @@ export class BtcTurkGlobalClient {
           }
         );
       }
+    }
+
+    const sendBody = body !== undefined;
+    if (sendBody) {
+      headers['Content-Type'] = 'application/json';
+    }
+
+    const url = `${this.config.restBaseUrl}${path}${serializeQuery(query)}`;
+    await this.rateLimiter.acquire();
+
+    if (auth) {
       const stamp = this.nextStamp();
       Object.assign(
         headers,
@@ -167,17 +179,10 @@ export class BtcTurkGlobalClient {
       );
     }
 
-    const sendBody = body !== undefined;
-    if (sendBody) {
-      headers['Content-Type'] = 'application/json';
-    }
-
-    const url = `${this.config.restBaseUrl}${path}${serializeQuery(query)}`;
-    await this.rateLimiter.acquire();
-
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), this.requestTimeoutMs);
     let response;
+    let headersReceivedAt;
     try {
       response = await this.fetchImpl(url, {
         method,
@@ -185,6 +190,7 @@ export class BtcTurkGlobalClient {
         body: sendBody ? JSON.stringify(body) : undefined,
         signal: controller.signal
       });
+      headersReceivedAt = this.nowFn();
     } catch (err) {
       const reason = err?.name === 'AbortError' ? `Request timed out after ${this.requestTimeoutMs}ms` : err?.message || String(err);
       throw new BtcTurkApiError(`Network error calling ${method} ${path}: ${reason}`, { status: 503, source: 'local' });
@@ -218,18 +224,17 @@ export class BtcTurkGlobalClient {
       throw apiErr;
     }
 
-    if (rawResponse) {
-      return parsedBody;
+    if (!rawResponse && parsedBody && typeof parsedBody === 'object' && 'success' in parsedBody && parsedBody.success === false && !allowEnvelopeFailure) {
+      throw parseApiError(response.status, parsedBody, response.headers, requiredPermission);
     }
 
-    if (
-      parsedBody &&
-      typeof parsedBody === 'object' &&
-      'success' in parsedBody &&
-      parsedBody.success === false &&
-      !allowEnvelopeFailure
-    ) {
-      throw parseApiError(response.status, parsedBody, response.headers, requiredPermission);
+    if (includeMeta) {
+      return {
+        body: parsedBody,
+        status: response.status,
+        headers: response.headers,
+        headersReceivedAt
+      };
     }
 
     return parsedBody;
@@ -251,6 +256,93 @@ export class BtcTurkGlobalClient {
     this.exchangeInfoCache = res;
     this.exchangeInfoCachedAt = now;
     return res;
+  }
+
+  async getExchangeInfoWithMeta({ forceRefresh = false } = {}) {
+    const now = this.nowFn();
+    if (!forceRefresh && this.exchangeInfoCache && now - this.exchangeInfoCachedAt < EXCHANGE_INFO_CACHE_MS) {
+      const serverTime = this.exchangeInfoCache?.data?.serverTime ?? null;
+      return {
+        info: this.exchangeInfoCache,
+        timing: {
+          fromCache: true,
+          serverTime,
+          cdnAgeSeconds: null,
+          cfCacheStatus: null,
+          adjustedServerTimeMs: null,
+          localTimeMs: now,
+          estimatedClockSkewMs: null,
+          uncertaintyMs: null,
+          roundTripMs: 0,
+          interpretation: 'cached response (skipped live clock check)'
+        }
+      };
+    }
+
+    const t0 = this.nowFn();
+    const res = await this.request({
+      method: 'GET',
+      path: '/api/v2/server/exchangeinfo',
+      includeMeta: true
+    });
+    const t1 = res.headersReceivedAt ?? this.nowFn();
+    this.exchangeInfoCache = res.body;
+    this.exchangeInfoCachedAt = t0;
+
+    const getHeader = (name) => {
+      if (!res.headers) return null;
+      if (typeof res.headers.get === 'function') return res.headers.get(name);
+      const lower = name.toLowerCase();
+      for (const [k, v] of Object.entries(res.headers)) {
+        if (k.toLowerCase() === lower) return Array.isArray(v) ? v[0] : v;
+      }
+      return null;
+    };
+
+    const serverTime = res.body?.data?.serverTime ?? null;
+    const ageRaw = getHeader('age');
+    const ageNum = ageRaw !== null && ageRaw !== '' ? Number(ageRaw) : NaN;
+    const cdnAgeSeconds = Number.isFinite(ageNum) && ageNum >= 0 ? Math.trunc(ageNum) : null;
+    const cfCacheStatus = getHeader('cf-cache-status');
+    const dateRaw = getHeader('date');
+    const parsedDate = dateRaw ? Date.parse(dateRaw) : NaN;
+    const httpDateMs = Number.isFinite(parsedDate) ? parsedDate : null;
+
+    const adjustedServerTimeMs = serverTime !== null
+      ? serverTime + (cdnAgeSeconds ?? 0) * 1000
+      : httpDateMs;
+    const localMid = Math.round((t0 + t1) / 2);
+    const roundTripMs = Math.max(0, t1 - t0);
+    const estimatedClockSkewMs = adjustedServerTimeMs !== null ? localMid - adjustedServerTimeMs : null;
+    const uncertaintyMs = Math.round(roundTripMs / 2) + (cdnAgeSeconds !== null || serverTime === null ? 1000 : 0);
+
+    let interpretation = 'unavailable';
+    if (estimatedClockSkewMs !== null) {
+      if (Math.abs(estimatedClockSkewMs) <= uncertaintyMs) {
+        interpretation = `within ±${uncertaintyMs}ms of server clock`;
+      } else if (estimatedClockSkewMs > 0) {
+        interpretation = `local ahead by ${estimatedClockSkewMs}ms (±${uncertaintyMs}ms)`;
+      } else {
+        interpretation = `local behind by ${Math.abs(estimatedClockSkewMs)}ms (±${uncertaintyMs}ms)`;
+      }
+    }
+
+    return {
+      info: res.body,
+      timing: {
+        fromCache: false,
+        serverTime,
+        cdnAgeSeconds,
+        cfCacheStatus,
+        httpDateMs,
+        adjustedServerTimeMs,
+        localTimeMs: localMid,
+        estimatedClockSkewMs,
+        uncertaintyMs,
+        roundTripMs,
+        interpretation
+      }
+    };
   }
 
   async findSymbolInfo(pairSymbol) {

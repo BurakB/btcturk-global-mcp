@@ -913,17 +913,18 @@ export function createTools({ client, config, wsCaptureFn = captureWebSocketSnap
         };
         if (args.checkServerTime !== false) {
           try {
-            const t0 = Date.now();
-            const info = await client.getExchangeInfo({ forceRefresh: true });
-            const t1 = Date.now();
-            const serverTime = info?.data?.serverTime ?? null;
-            const localMid = Math.round((t0 + t1) / 2);
+            const { timing } = await client.getExchangeInfoWithMeta({ forceRefresh: true });
             status.connectivity = {
               reachable: true,
-              serverTime,
-              localTimeMs: localMid,
-              estimatedClockSkewMs: serverTime !== null ? localMid - serverTime : null,
-              roundTripMs: t1 - t0
+              serverTime: timing.serverTime,
+              cdnAgeSeconds: timing.cdnAgeSeconds,
+              cfCacheStatus: timing.cfCacheStatus,
+              adjustedServerTimeMs: timing.adjustedServerTimeMs,
+              localTimeMs: timing.localTimeMs,
+              estimatedClockSkewMs: timing.estimatedClockSkewMs,
+              uncertaintyMs: timing.uncertaintyMs,
+              roundTripMs: timing.roundTripMs,
+              interpretation: timing.interpretation
             };
           } catch (err) {
             status.connectivity = {

@@ -202,3 +202,48 @@ test('validateWithdrawalInput checks documented field constraints', () => {
     (err) => err.fieldErrors?.[0]?.message === 'MIN_LENGTH_10' && err.source === 'local'
   );
 });
+
+test('Decimal math and validateOrderInput handle scientific notation (SHIBUSDT / PEPEUSDT / BONKUSDT)', () => {
+  assert.equal(compareDecimals('0.0000004', 3.22e-7), 1);
+  assert.equal(compareDecimals('0.000000322', 3.22e-7), 0);
+  assert.equal(multiplyDecimals(1e-8, '1000000'), '0.01');
+  assert.equal(multiplyDecimals(1.5e7, '0.000001'), '15');
+
+  const shibInfo = {
+    id: 500,
+    name: 'SHIBUSDT',
+    status: 'TRADING',
+    numerator: 'SHIB',
+    denominator: 'USDT',
+    numeratorScale: 0,
+    denominatorScale: 8,
+    filters: [
+      {
+        filterType: 'PRICE_FILTER',
+        minPrice: '0.000005',
+        maxPrice: '0.00005',
+        tickSize: '0.00000001',
+        minExchangeValue: '10'
+      }
+    ],
+    orderMethods: ['MARKET', 'LIMIT'],
+    minimumLimitOrderPrice: 3.22e-7,
+    maximumLimitOrderPrice: 0.0001
+  };
+
+  const validShib = validateOrderInput(
+    { pairSymbol: 'SHIBUSDT', orderType: 'buy', orderMethod: 'limit', quantity: '1000000', price: '0.00002' },
+    shibInfo
+  );
+  assert.equal(validShib.valid, true);
+  assert.equal(validShib.estimatedTotal, '20');
+
+  assert.throws(
+    () =>
+      validateOrderInput(
+        { pairSymbol: 'SHIBUSDT', orderType: 'buy', orderMethod: 'limit', quantity: '100000000', price: '0.0000002' },
+        shibInfo
+      ),
+    (err) => err.code === 8004 && err.source === 'local'
+  );
+});

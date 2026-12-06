@@ -273,3 +273,59 @@ test('SlidingWindowRateLimiter enforces short window (3/500ms) separately from m
   await spacingLimiter.acquire();
   assert.deepEqual(spacingDelays, [200, 200]);
 });
+
+test('getExchangeInfoWithMeta adjusts serverTime using Cloudflare Age header for accurate clock skew', async () => {
+  let fakeNow = 1_750_000_028_000;
+  const client = new BtcTurkGlobalClient({
+    config: makeConfig(),
+    nowFn: () => {
+      fakeNow += 20;
+      return fakeNow;
+    },
+    rateLimiter: new SlidingWindowRateLimiter({ minSpacingMs: 0 }),
+    fetchImpl: mockFetch(() => ({
+      status: 200,
+      headers: {
+        age: '28',
+        'cf-cache-status': 'HIT',
+        date: new Date(1_750_000_028_000).toUTCString()
+      },
+      body: {
+        success: true,
+        code: 0,
+        data: {
+          serverTime: 1_750_000_000_000,
+          symbols: [{ name: 'BTCUSDT' }]
+        }
+      }
+    }))
+  });
+
+  const { timing } = await client.getExchangeInfoWithMeta({ forceRefresh: true });
+  assert.equal(timing.cdnAgeSeconds, 28);
+  assert.equal(timing.cfCacheStatus, 'HIT');
+  assert.equal(timing.adjustedServerTimeMs, 1_750_000_028_000);
+  assert.ok(Math.abs(timing.estimatedClockSkewMs) < 100, `Expected skew near 0, got ${timing.estimatedClockSkewMs}`);
+});
+
+test('X-Stamp is generated after rateLimiter.acquire() resolves so queued requests keep fresh stamps', async () => {
+  let fakeNow = 1_750_000_000_000;
+  let sentStamp = null;
+  const queuedLimiter = {
+    async acquire() {
+      fakeNow += 6000; // Simulate 6s wait in rate-limit queue
+    }
+  };
+  const client = new BtcTurkGlobalClient({
+    config: makeConfig(),
+    nowFn: () => fakeNow,
+    rateLimiter: queuedLimiter,
+    fetchImpl: mockFetch((_url, init) => {
+      sentStamp = Number(init.headers['X-Stamp']);
+      return { body: { success: true, code: 0, data: [] } };
+    })
+  });
+
+  await client.getBalances();
+  assert.equal(sentStamp, 1_750_000_006_000);
+});

@@ -106,6 +106,16 @@ test('MCP stdio server uses compact JSON without redundant structuredContent and
     const withdrawRes = responses.find((r) => r.id === 8).result;
     assert.equal(withdrawRes.isError, true);
     assert.match(withdrawRes.content[0].text, /BTCTURK_ALLOW_WITHDRAWALS/);
+
+    // H1: Non-object primitive JSON lines must return -32600 without crashing the server.
+    const countBeforePrimitives = responses.length;
+    child.stdin.write('5\n"hello"\ntrue\nnull\n');
+    send({ jsonrpc: '2.0', id: 9, method: 'ping' });
+    await waitForCount(countBeforePrimitives + 5);
+    const pingRes = responses.find((r) => r.id === 9);
+    assert.deepEqual(pingRes.result, {});
+    const invalidErrors = responses.slice(countBeforePrimitives, countBeforePrimitives + 4);
+    assert.ok(invalidErrors.every((r) => r.error?.code === -32600 && r.id === null));
   } finally {
     rl.close();
     child.stdin.end();

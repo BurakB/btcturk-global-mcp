@@ -30,11 +30,10 @@ async function main() {
   const results = [];
   results.push(
     await runCheck('GET exchangeinfo', async () => {
-      const res = await client.getExchangeInfo({ forceRefresh: true });
-      const symbols = res?.data?.symbols ?? [];
-      if (!res?.success || symbols.length === 0) throw new Error('Empty symbols');
-      const skew = Date.now() - res.data.serverTime;
-      return `symbols=${symbols.length}, clockSkewMs=${skew}`;
+      const { info, timing } = await client.getExchangeInfoWithMeta({ forceRefresh: true });
+      const symbols = info?.data?.symbols ?? [];
+      if (!info?.success || symbols.length === 0) throw new Error('Empty symbols');
+      return `symbols=${symbols.length}, clockSkewMs=${timing.estimatedClockSkewMs} (±${timing.uncertaintyMs}ms, cdnAge=${timing.cdnAgeSeconds ?? 0}s)`;
     })
   );
 

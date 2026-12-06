@@ -9,7 +9,7 @@ const SUPPORTED_PROTOCOL_VERSIONS = [
 
 const SERVER_INFO = {
   name: 'btcturk-global-mcp',
-  version: '0.9.0'
+  version: '0.9.1'
 };
 
 /**
@@ -52,10 +52,9 @@ export function startMcpStdioServer({
   }
 
   async function handleRequest(msg) {
-    if (!msg || typeof msg !== 'object' || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') {
-      if (msg && 'id' in msg) {
-        sendError(msg.id, -32600, 'Invalid Request');
-      }
+    const isPlainObj = msg !== null && typeof msg === 'object' && !Array.isArray(msg);
+    if (!isPlainObj || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') {
+      sendError(isPlainObj && 'id' in msg ? msg.id : null, -32600, 'Invalid Request');
       return;
     }
 
@@ -207,7 +206,9 @@ export function startMcpStdioServer({
       sendError(null, -32700, 'Parse error');
       return;
     }
-    handleRequest(parsed);
+    handleRequest(parsed).catch((err) => {
+      errOutput.write(`[btcturk-global-mcp] Unhandled request error: ${err?.stack || err}\n`);
+    });
   });
 
   return {

@@ -44,40 +44,46 @@ export function createKeychain(options = {}) {
     }
     const clean = secret.trim();
 
-    if (platform === 'darwin') {
-      runExec(
-        'security',
-        ['add-generic-password', '-U', '-s', service, '-a', account, '-w', clean],
-        { stdio: ['ignore', 'pipe', 'pipe'] }
-      );
-      return true;
-    }
+    try {
+      if (platform === 'darwin') {
+        const hexSecret = Buffer.from(clean, 'utf8').toString('hex');
+        const script = `add-generic-password -U -s ${JSON.stringify(service)} -a ${JSON.stringify(account)} -X ${hexSecret}\n`;
+        runExec(
+          'security',
+          ['-i'],
+          { input: script, stdio: ['pipe', 'pipe', 'pipe'] }
+        );
+        return true;
+      }
 
-    if (platform === 'linux') {
-      runExec(
-        'secret-tool',
-        ['store', '--label=BtcTurk Global API Secret', 'service', service, 'account', account],
-        { input: clean, stdio: ['pipe', 'pipe', 'pipe'] }
-      );
-      return true;
-    }
+      if (platform === 'linux') {
+        runExec(
+          'secret-tool',
+          ['store', '--label=BtcTurk Global API Secret', 'service', service, 'account', account],
+          { input: clean, stdio: ['pipe', 'pipe', 'pipe'] }
+        );
+        return true;
+      }
 
-    if (platform === 'win32') {
-      const psScript = [
-        '$ErrorActionPreference = "Stop"',
-        '$sec = [Console]::In.ReadToEnd().Trim()',
-        '[void][Windows.Security.Credentials.PasswordVault,Windows.Security.Credentials,ContentType=WindowsRuntime]',
-        '$vault = New-Object Windows.Security.Credentials.PasswordVault',
-        `try { $old = $vault.Retrieve("${service}", "${account}"); $vault.Remove($old) } catch {}`,
-        `$cred = New-Object Windows.Security.Credentials.PasswordCredential("${service}", "${account}", $sec)`,
-        '$vault.Add($cred)'
-      ].join('; ');
-      runExec(
-        'powershell.exe',
-        ['-NoProfile', '-NonInteractive', '-Command', psScript],
-        { input: clean, stdio: ['pipe', 'pipe', 'pipe'] }
-      );
-      return true;
+      if (platform === 'win32') {
+        const psScript = [
+          '$ErrorActionPreference = "Stop"',
+          '$sec = [Console]::In.ReadToEnd().Trim()',
+          '[void][Windows.Security.Credentials.PasswordVault,Windows.Security.Credentials,ContentType=WindowsRuntime]',
+          '$vault = New-Object Windows.Security.Credentials.PasswordVault',
+          `try { $old = $vault.Retrieve("${service}", "${account}"); $vault.Remove($old) } catch {}`,
+          `$cred = New-Object Windows.Security.Credentials.PasswordCredential("${service}", "${account}", $sec)`,
+          '$vault.Add($cred)'
+        ].join('; ');
+        runExec(
+          'powershell.exe',
+          ['-NoProfile', '-NonInteractive', '-Command', psScript],
+          { input: clean, stdio: ['pipe', 'pipe', 'pipe'] }
+        );
+        return true;
+      }
+    } catch (err) {
+      throw new Error(`OS keychain save failed on ${platform} (exit ${err?.status ?? 'unknown'}).`);
     }
 
     throw new Error(`OS keychain is not supported on platform "${platform}".`);

@@ -16,7 +16,10 @@ test('createKeychain invokes OS-specific commands for darwin, linux, and win32',
   const macKc = createKeychain({ platform: 'darwin', execFileSyncImpl: makeRunner('mac_sec\n') });
   macKc.saveSecret('my_sec');
   assert.equal(calls.at(-1).cmd, 'security');
-  assert.ok(calls.at(-1).args.includes('add-generic-password'));
+  assert.deepEqual(calls.at(-1).args, ['-i']);
+  assert.equal(calls.at(-1).args.join(' ').includes('my_sec'), false);
+  assert.match(calls.at(-1).opts.input, /^add-generic-password /);
+  assert.match(calls.at(-1).opts.input, new RegExp(Buffer.from('my_sec', 'utf8').toString('hex')));
   assert.equal(macKc.loadSecret(), 'mac_sec');
 
   const linuxKc = createKeychain({ platform: 'linux', execFileSyncImpl: makeRunner('lin_sec\n') });
@@ -111,6 +114,46 @@ test('saveCredentials falls back to 0600 file if keychain fails, and loadConfig 
 
     const parsedCap = parseMaxOrderNotional('150');
     assert.equal(resolveMaxOrderNotional(parsedCap, 'BTC'), '150');
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Keychain save failures never leak secrets or hex-encoded secrets into warnings or errors', () => {
+  const secret = 'super-secret-value-XYZ';
+  const hexSecret = Buffer.from(secret, 'utf8').toString('hex');
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'btcturk-leak-'));
+  const credFile = path.join(tmpDir, 'credentials.json');
+
+  try {
+    const kc = createKeychain({
+      platform: 'darwin',
+      execFileSyncImpl: () => {
+        const err = new Error(`Command failed: security -w ${secret} -X ${hexSecret}`);
+        err.status = 36;
+        throw err;
+      }
+    });
+    assert.throws(
+      () => kc.saveSecret(secret),
+      (err) => !err.message.includes(secret) && !err.message.includes(hexSecret) && err.message.includes('36')
+    );
+
+    const leakyMockKc = {
+      isSupported: () => true,
+      saveSecret: () => {
+        throw new Error(`leaked ${secret} and ${hexSecret}`);
+      }
+    };
+    const saved = saveCredentials(
+      { apiKey: 'pk_test', apiSecret: secret },
+      credFile,
+      { useKeychain: true, keychain: leakyMockKc, env: {} }
+    );
+    assert.equal(saved.secretStorage, 'file');
+    assert.equal(saved.warning.includes(secret), false);
+    assert.equal(saved.warning.includes(hexSecret), false);
+    assert.match(saved.warning, /\[REDACTED\]/);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

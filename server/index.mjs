@@ -29,5 +29,8 @@ if (typeof process !== 'undefined' && Array.isArray(process.argv) && process.arg
 }
 
 if (isDirectRun) {
+  process.on('unhandledRejection', (reason) => {
+    process.stderr.write(`[btcturk-global-mcp] Unhandled rejection: ${reason?.stack || reason}\n`);
+  });
   startServer();
 }

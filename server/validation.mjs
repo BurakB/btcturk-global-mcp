@@ -49,6 +49,54 @@ export function countDecimalPlaces(value) {
 }
 
 /**
+ * Converts a non-negative decimal string or finite number (including scientific
+ * notation such as `3.22e-7` from live exchange metadata) into a normalized
+ * plain decimal string without floating-point rounding loss.
+ * @param {string | number} value
+ * @returns {string}
+ */
+export function toPlainDecimalString(value) {
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value) || value < 0) {
+      throw new BtcTurkApiError(`Invalid decimal value: ${value}`, { status: 400, source: 'local' });
+    }
+    value = Object.is(value, -0) ? '0' : String(value);
+  }
+  if (typeof value !== 'string') {
+    throw new BtcTurkApiError(`Invalid decimal value: ${value}`, { status: 400, source: 'local' });
+  }
+  const trimmed = value.trim();
+  const match = trimmed.match(/^(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/);
+  if (!match) {
+    throw new BtcTurkApiError(`Invalid decimal value: ${value}`, { status: 400, source: 'local' });
+  }
+  const [, rawInt, rawFrac = '', rawExp] = match;
+  if (rawExp === undefined) {
+    const intPart = rawInt.replace(/^0+(?=\d)/, '') || '0';
+    const fracPart = rawFrac.replace(/0+$/, '');
+    return fracPart ? `${intPart}.${fracPart}` : intPart;
+  }
+  const exp = Number(rawExp);
+  const digits = `${rawInt}${rawFrac}`;
+  if (!/[1-9]/.test(digits)) {
+    return '0';
+  }
+  const decPos = rawInt.length + exp;
+  let plain;
+  if (decPos <= 0) {
+    plain = `0.${'0'.repeat(-decPos)}${digits}`;
+  } else if (decPos >= digits.length) {
+    plain = `${digits}${'0'.repeat(decPos - digits.length)}`;
+  } else {
+    plain = `${digits.slice(0, decPos)}.${digits.slice(decPos)}`;
+  }
+  const [pInt, pFrac = ''] = plain.split('.');
+  const normInt = pInt.replace(/^0+(?=\d)/, '') || '0';
+  const normFrac = pFrac.replace(/0+$/, '');
+  return normFrac ? `${normInt}.${normFrac}` : normInt;
+}
+
+/**
  * Parses a positive/non-negative decimal string or finite number into a BigInt scaled by `10^scale`.
  * Avoids IEEE-754 floating-point precision loss.
  * @param {string | number} value
@@ -56,10 +104,7 @@ export function countDecimalPlaces(value) {
  * @returns {bigint}
  */
 export function parseDecimalToBigInt(value, scale = 16) {
-  const str = typeof value === 'number' ? value.toString() : String(value).trim();
-  if (!/^\d+(\.\d+)?$/.test(str)) {
-    throw new Error(`Invalid decimal value: ${value}`);
-  }
+  const str = toPlainDecimalString(value);
   const [intPart, fracPart = ''] = str.split('.');
   const paddedFrac = (fracPart + '0'.repeat(scale)).slice(0, scale);
   return BigInt(intPart + paddedFrac);
@@ -90,8 +135,8 @@ export function formatScaledBigInt(value, scale, maxDecimals = scale) {
  * @returns {-1 | 0 | 1}
  */
 export function compareDecimals(a, b) {
-  const sa = typeof a === 'number' ? a.toString() : String(a).trim();
-  const sb = typeof b === 'number' ? b.toString() : String(b).trim();
+  const sa = toPlainDecimalString(a);
+  const sb = toPlainDecimalString(b);
   const scale = Math.max(countDecimalPlaces(sa), countDecimalPlaces(sb));
   const ba = parseDecimalToBigInt(sa, scale);
   const bb = parseDecimalToBigInt(sb, scale);
@@ -107,8 +152,8 @@ export function compareDecimals(a, b) {
  * @returns {string}
  */
 export function multiplyDecimals(a, b) {
-  const sa = typeof a === 'number' ? a.toString() : String(a).trim();
-  const sb = typeof b === 'number' ? b.toString() : String(b).trim();
+  const sa = toPlainDecimalString(a);
+  const sb = toPlainDecimalString(b);
   const scaleA = countDecimalPlaces(sa);
   const scaleB = countDecimalPlaces(sb);
   const totalScale = scaleA + scaleB;

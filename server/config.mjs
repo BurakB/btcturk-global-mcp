@@ -237,6 +237,13 @@ export function loadConfig(env = process.env, options = {}) {
   };
 }
 
+function redactSecretText(text, secret) {
+  let out = String(text ?? '');
+  const clean = typeof secret === 'string' ? secret.trim() : '';
+  if (!clean) return out;
+  const hex = Buffer.from(clean, 'utf8').toString('hex');
+  return out.split(clean).join('[REDACTED]').split(hex).join('[REDACTED]');
+}
 /**
  * Persists credentials to OS keychain (preferred) or `0600` credentials JSON file (fallback).
  *
@@ -272,7 +279,8 @@ export function saveCredentials(creds, filePath = getDefaultCredentialsPath(), o
       keychain.saveSecret(creds.apiSecret.trim());
       storedInKeychain = true;
     } catch (err) {
-      warning = `OS keychain unavailable (${err?.message || err}); falling back to 0600 credentials file.`;
+      const safeErr = redactSecretText(err?.message || err, creds.apiSecret);
+      warning = `OS keychain unavailable (${safeErr}); falling back to 0600 credentials file.`;
     }
   }
 

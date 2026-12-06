@@ -4,7 +4,7 @@ import { startServer } from '../server/index.mjs';
 const args = process.argv.slice(2);
 
 if (args.includes('--version') || args.includes('-v')) {
-  process.stdout.write('btcturk-global-mcp 0.9.0\n');
+  process.stdout.write('btcturk-global-mcp 0.9.1\n');
   process.exit(0);
 }
 
