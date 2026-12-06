@@ -58,3 +58,50 @@ test('buildAuthHeaders and buildWsAuthMessage share identical signature and opti
   assert.equal(wsMsg[1].nonce, 60000);
   assert.equal(wsMsg[1].signature, headers['X-Signature']);
 });
+
+test('auth rejects HTTP header injection / control characters in apiKey, stamp, and malformed Base64 apiSecret', () => {
+  const validSecret = Buffer.from('valid-secret-key-bytes').toString('base64');
+  const validStamp = 1735866257711;
+
+  for (const badKey of [
+    'pk_123\r\nX-Injected: evil',
+    'pk_123\ninjected',
+    'pk_123\x00null',
+    'pk_123\twith-tab',
+    'pk with space',
+    '   '
+  ]) {
+    assert.throws(() => buildAuthHeaders({ apiKey: badKey, apiSecret: validSecret, stamp: validStamp }), /BTCTURK_API_KEY/);
+    assert.throws(() => buildWsAuthMessage({ apiKey: badKey, apiSecret: validSecret, stamp: validStamp }), /BTCTURK_API_KEY/);
+  }
+
+  for (const badSecret of [
+    'not-valid-base64!!!',
+    'abc', // invalid mod-4 length
+    'ab==', // non-canonical padding bits
+    `${validSecret}\r\nX-Leak: 1`,
+    `${validSecret}\x00`,
+    '   '
+  ]) {
+    assert.throws(() => computeSignature('pk_123', badSecret, validStamp), /BTCTURK_API_SECRET/);
+  }
+
+  for (const badStamp of [
+    '1735866257711\r\nX-Injected: 1',
+    '1735866257711\x00',
+    '0',
+    '-500',
+    NaN,
+    Infinity,
+    0,
+    -1,
+    Number.MAX_SAFE_INTEGER + 2,
+    'not-a-timestamp'
+  ]) {
+    assert.throws(() => buildAuthHeaders({ apiKey: 'pk_123', apiSecret: validSecret, stamp: badStamp }), /X-Stamp/);
+  }
+
+  assert.equal(normalizeNonceMs(0.5), undefined);
+  assert.equal(normalizeNonceMs(true), undefined);
+  assert.equal(normalizeNonceMs('   '), undefined);
+});

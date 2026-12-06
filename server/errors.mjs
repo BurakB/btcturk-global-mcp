@@ -250,6 +250,40 @@ export class BtcTurkApiError extends Error {
   }
 }
 
+const MAX_RAW_ERROR_BODY_CHARS = 450;
+
+/**
+ * Strips ASCII/C1 control characters (collapsing CR/LF/TAB to spaces) and caps length
+ * so gateway HTML pages or untrusted error strings cannot flood context or inject control sequences.
+ * @param {unknown} value
+ * @param {number} [maxLength=450]
+ * @returns {string}
+ */
+export function sanitizeErrorText(value, maxLength = MAX_RAW_ERROR_BODY_CHARS) {
+  if (typeof value !== 'string') {
+    return '';
+  }
+  const maxScan = Math.max(maxLength * 8, 4096);
+  const wasPreSliced = value.length > maxScan;
+  const sample = wasPreSliced ? value.slice(0, maxScan) : value;
+  const cleaned = sample
+    .replace(/[\r\n\t]+/g, ' ')
+    .replace(/[\x00-\x1f\x7f-\x9f]/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  if (!cleaned) {
+    return '';
+  }
+  const suffix = '... [truncated]';
+  if (!wasPreSliced && cleaned.length <= maxLength) {
+    return cleaned;
+  }
+  if (maxLength <= suffix.length) {
+    return cleaned.slice(0, maxLength);
+  }
+  return `${cleaned.slice(0, maxLength - suffix.length)}${suffix}`;
+}
+
 function getHeaderCaseInsensitive(headers, targetName) {
   if (!headers) {
     return null;
@@ -278,20 +312,22 @@ function getHeaderCaseInsensitive(headers, targetName) {
  */
 export function parseApiError(status, body, headers = null, requiredPermission = null) {
   const retryAfterRaw = getHeaderCaseInsensitive(headers, 'retry-after');
-  const retryAfterNum = retryAfterRaw !== null ? Number(retryAfterRaw) : NaN;
-  const retryAfterSeconds = Number.isFinite(retryAfterNum) ? retryAfterNum : null;
+  const retryAfterTrimmed = typeof retryAfterRaw === 'string' ? retryAfterRaw.trim() : retryAfterRaw !== null ? String(retryAfterRaw).trim() : '';
+  const retryAfterNum = retryAfterTrimmed !== '' ? Number(retryAfterTrimmed) : NaN;
+  const retryAfterSeconds = Number.isFinite(retryAfterNum) && retryAfterNum >= 0 ? retryAfterNum : null;
 
   if (status === 401) {
     const bodyObj = body && typeof body === 'object' && !Array.isArray(body) ? body : null;
-    const numericCode = typeof bodyObj?.code === 'number' ? bodyObj.code : null;
-    const apiMessage = typeof bodyObj?.message === 'string'
+    const numericCode = typeof bodyObj?.code === 'number' && Number.isFinite(bodyObj.code) ? bodyObj.code : null;
+    const rawApiMessage = typeof bodyObj?.message === 'string'
       ? bodyObj.message
       : typeof bodyObj?.title === 'string'
         ? bodyObj.title
-        : typeof body === 'string' && body.trim()
-          ? body.trim()
-          : null;
-    const detail = typeof bodyObj?.detail === 'string' ? bodyObj.detail : null;
+        : typeof body === 'string'
+          ? body
+          : '';
+    const apiMessage = sanitizeErrorText(rawApiMessage, 256) || null;
+    const detail = typeof bodyObj?.detail === 'string' ? (sanitizeErrorText(bodyObj.detail, 256) || null) : null;
     const permNote = requiredPermission
       ? ` Verify the key includes the "${requiredPermission}" permission group.`
       : '';
@@ -320,30 +356,44 @@ export function parseApiError(status, body, headers = null, requiredPermission =
 
   // Withdrawal field validation array: [{ field, message }]
   if (Array.isArray(body) && body.length > 0 && typeof body[0]?.field === 'string') {
-    const summary = body.map((entry) => `${entry.field}: ${entry.message}`).join('; ');
+    const sanitizedEntries = body.slice(0, 25).map((entry) => ({
+      field: sanitizeErrorText(String(entry?.field ?? ''), 64),
+      message: sanitizeErrorText(String(entry?.message ?? ''), 160)
+    }));
+    const summary = sanitizeErrorText(
+      sanitizedEntries.map((entry) => `${entry.field}: ${entry.message}`).join('; '),
+      MAX_RAW_ERROR_BODY_CHARS
+    );
     return new BtcTurkApiError(`HTTP ${status} validation error: ${summary}`, {
       status,
-      fieldErrors: body
+      fieldErrors: sanitizedEntries
     });
   }
 
   // RFC 7807 Problem Document: { title, type, status, detail }
   if (body && typeof body === 'object' && typeof body.type === 'string' && ('title' in body || 'detail' in body)) {
-    const problemStatus = typeof body.status === 'number' ? body.status : status;
-    const msg = `HTTP ${problemStatus} [${body.type}] ${body.title ?? ''}${body.detail ? `: ${body.detail}` : ''}`.trim();
+    const problemStatus = typeof body.status === 'number' && Number.isFinite(body.status) ? body.status : status;
+    const cleanType = sanitizeErrorText(body.type, 120);
+    const cleanTitle = typeof body.title === 'string' ? sanitizeErrorText(body.title, 200) : '';
+    const cleanDetail = typeof body.detail === 'string' ? sanitizeErrorText(body.detail, 300) : '';
+    const msg = `HTTP ${problemStatus} [${cleanType}] ${cleanTitle}${cleanDetail ? `: ${cleanDetail}` : ''}`.trim();
     return new BtcTurkApiError(msg, {
       status: problemStatus,
-      problemType: body.type,
-      detail: body.detail ?? null,
-      hint: body.type in RFC7807_PROBLEM_TYPES ? `Documented RFC 7807 problem type (${body.type}).` : null
+      problemType: cleanType,
+      detail: cleanDetail || null,
+      hint: Object.prototype.hasOwnProperty.call(RFC7807_PROBLEM_TYPES, cleanType)
+        ? `Documented RFC 7807 problem type (${cleanType}).`
+        : null
     });
   }
 
   // Standard BtcTurk envelope error: { success: false, code, message, data }
   if (body && typeof body === 'object' && ('code' in body || 'message' in body)) {
-    const numericCode = typeof body.code === 'number' ? body.code : null;
-    const apiMessage = typeof body.message === 'string' ? body.message : null;
-    const catalogEntry = numericCode !== null ? ERROR_CATALOG[numericCode] : null;
+    const numericCode = typeof body.code === 'number' && Number.isFinite(body.code) ? body.code : null;
+    const apiMessage = typeof body.message === 'string' ? (sanitizeErrorText(body.message, 256) || null) : null;
+    const catalogEntry = numericCode !== null && Object.prototype.hasOwnProperty.call(ERROR_CATALOG, numericCode)
+      ? ERROR_CATALOG[numericCode]
+      : null;
     const hint = catalogEntry?.meaning ?? null;
     const retryNote = retryAfterSeconds !== null ? ` Retry after ${retryAfterSeconds}s.` : '';
     const msg = `BtcTurk API error (HTTP ${status}, code ${numericCode ?? 'unknown'}${apiMessage ? `, ${apiMessage}` : ''})${hint ? `: ${hint}` : ''}${retryNote}`;
@@ -358,7 +408,8 @@ export function parseApiError(status, body, headers = null, requiredPermission =
     });
   }
 
-  const rawText = typeof body === 'string' && body.trim() ? body.trim() : 'No error body returned.';
+  const sanitizedRaw = typeof body === 'string' ? sanitizeErrorText(body, MAX_RAW_ERROR_BODY_CHARS) : '';
+  const rawText = sanitizedRaw || 'No error body returned.';
   return new BtcTurkApiError(`HTTP ${status} error from BtcTurk Global API: ${rawText}`, {
     status,
     retryAfterSeconds

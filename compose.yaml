@@ -6,6 +6,12 @@ services:
     image: btcturk-global-mcp:latest
     stdin_open: true
     read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    mem_limit: 256m
     tmpfs:
       - /tmp:rw,noexec,nosuid
     environment:
@@ -23,6 +29,12 @@ services:
       target: test
     image: btcturk-global-mcp:test
     read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 128
+    mem_limit: 512m
     tmpfs:
       - /tmp:rw,noexec,nosuid
     environment:

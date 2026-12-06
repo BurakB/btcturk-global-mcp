@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import zlib from 'node:zlib';
+import { atomicWriteWithBackup, shellQuote } from '../bin/install.mjs';
 import { packMcpb } from '../scripts/pack-mcpb.mjs';
 
 function readZipEntries(buf) {
@@ -122,6 +123,7 @@ test('Repository hygiene: no broken npx refs, personal paths, workspace names, t
         assert.equal(text.includes('btcturkapi'), false, `Found parent workspace name in ${full}`);
         assert.equal(text.includes('dfb0a8cd-'), false, `Found leaked test API key in ${full}`);
         assert.equal(text.includes('jf4OGhAB'), false, `Found leaked test API secret in ${full}`);
+        assert.equal(/[\u0590-\u05FF]/.test(text), false, `Found disallowed script characters in ${full}`);
       }
     }
   }
@@ -280,4 +282,192 @@ test('Installer handles JSONC with .bak backup, quoted Codex TOML sections, and 
   } finally {
     fs.rmSync(tmpHome, { recursive: true, force: true });
   }
+});
+
+test('Installer supports --api-secret-stdin and BTCTURK_API_SECRET env, warns on deprecated --api-secret, quotes paths with spaces, and guards symlinks/modes', () => {
+  assert.equal(shellQuote('/opt/btcturk-global/server/index.mjs'), '/opt/btcturk-global/server/index.mjs');
+  assert.equal(shellQuote('/tmp/folder with spaces/index.mjs'), "'/tmp/folder with spaces/index.mjs'");
+  assert.equal(shellQuote("/tmp/it's a dir/index.mjs"), "'/tmp/it'\\''s a dir/index.mjs'");
+  assert.equal(shellQuote('/tmp/$(whoami);evil/index.mjs'), "'/tmp/$(whoami);evil/index.mjs'");
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'btcturk-inst-sec-'));
+  const installer = path.join(REPO_ROOT, 'bin', 'install.mjs');
+
+  try {
+    // 1. --api-secret-stdin reads secret from piped non-TTY stdin with no ps/argv warning
+    const stdinCredsPath = path.join(tmpDir, 'dir with spaces', 'stdin-creds.json');
+    const stdinRun = spawnSync(
+      process.execPath,
+      [
+        installer,
+        '--target',
+        'claude-code',
+        '--configure',
+        '--no-keychain',
+        '--api-key',
+        'pk_from_stdin_1234',
+        '--api-secret-stdin',
+        '--credentials-file',
+        stdinCredsPath
+      ],
+      {
+        input: 'c3RkaW5fc2VjcmV0X3ZhbHVl\n',
+        encoding: 'utf8',
+        env: { ...process.env, BTCTURK_DISABLE_KEYCHAIN: 'true', BTCTURK_API_SECRET: '' }
+      }
+    );
+    assert.equal(stdinRun.status, 0, stdinRun.stderr);
+    assert.equal(stdinRun.stderr.includes('Security warning'), false);
+    const savedStdin = JSON.parse(fs.readFileSync(stdinCredsPath, 'utf8'));
+    assert.equal(savedStdin.apiKey, 'pk_from_stdin_1234');
+    assert.equal(savedStdin.apiSecret, 'c3RkaW5fc2VjcmV0X3ZhbHVl');
+
+    // Printed claude-code snippet shell-quotes the credentials path containing spaces
+    assert.ok(
+      stdinRun.stdout.includes(`-e BTCTURK_CREDENTIALS_FILE=${shellQuote(stdinCredsPath)}`),
+      `Expected quoted credentials path in stdout:\n${stdinRun.stdout}`
+    );
+
+    // 2. Copy minimal repo tree into a directory with spaces to verify --plugin-dir and SERVER_ENTRY quoting
+    const spacedRepoRaw = path.join(tmpDir, 'plugin dir with spaces');
+    fs.mkdirSync(path.join(spacedRepoRaw, 'bin'), { recursive: true });
+    fs.mkdirSync(path.join(spacedRepoRaw, 'server'), { recursive: true });
+    const spacedRepo = fs.realpathSync(spacedRepoRaw);
+    fs.copyFileSync(path.join(REPO_ROOT, 'package.json'), path.join(spacedRepo, 'package.json'));
+    fs.copyFileSync(path.join(REPO_ROOT, 'bin', 'install.mjs'), path.join(spacedRepo, 'bin', 'install.mjs'));
+    fs.copyFileSync(path.join(REPO_ROOT, 'server', 'config.mjs'), path.join(spacedRepo, 'server', 'config.mjs'));
+    fs.copyFileSync(path.join(REPO_ROOT, 'server', 'keychain.mjs'), path.join(spacedRepo, 'server', 'keychain.mjs'));
+
+    const printSpaced = execFileSync(process.execPath, [path.join(spacedRepo, 'bin', 'install.mjs'), '--target', 'print-config'], {
+      encoding: 'utf8'
+    });
+    assert.ok(printSpaced.includes(`claude --plugin-dir ${shellQuote(spacedRepo)}`));
+
+    const ccSpaced = execFileSync(process.execPath, [path.join(spacedRepo, 'bin', 'install.mjs'), '--target', 'claude-code'], {
+      encoding: 'utf8'
+    });
+    assert.ok(ccSpaced.includes(`-- node ${shellQuote(path.join(spacedRepo, 'server', 'index.mjs'))}`));
+    assert.ok(ccSpaced.includes(`claude --plugin-dir ${shellQuote(spacedRepo)}`));
+
+    // 3. BTCTURK_API_SECRET env support during --configure (non-interactive, no argv secret)
+    const envCredsPath = path.join(tmpDir, 'env-creds.json');
+    const envRun = spawnSync(
+      process.execPath,
+      [installer, '--target', 'print-config', '--configure', '--no-keychain', '--api-key', 'pk_from_env_5678', '--credentials-file', envCredsPath],
+      {
+        encoding: 'utf8',
+        env: { ...process.env, BTCTURK_DISABLE_KEYCHAIN: 'true', BTCTURK_API_SECRET: 'ZW52X3NlY3JldF92YWx1ZQ==' }
+      }
+    );
+    assert.equal(envRun.status, 0, envRun.stderr);
+    assert.equal(envRun.stderr.includes('Security warning'), false);
+    const savedEnv = JSON.parse(fs.readFileSync(envCredsPath, 'utf8'));
+    assert.equal(savedEnv.apiSecret, 'ZW52X3NlY3JldF92YWx1ZQ==');
+
+    // 4. Deprecated --api-secret CLI flag prints a stderr security warning
+    const argvCredsPath = path.join(tmpDir, 'argv-creds.json');
+    const argvRun = spawnSync(
+      process.execPath,
+      [
+        installer,
+        '--target',
+        'print-config',
+        '--no-keychain',
+        '--api-key',
+        'pk_argv_9999',
+        '--api-secret',
+        'YXJndl9zZWNyZXRfdmFsdWU=',
+        '--credentials-file',
+        argvCredsPath
+      ],
+      {
+        encoding: 'utf8',
+        env: { ...process.env, BTCTURK_DISABLE_KEYCHAIN: 'true' }
+      }
+    );
+    assert.equal(argvRun.status, 0);
+    assert.match(argvRun.stderr, /Security warning:.*--api-secret/i);
+
+    // 5. Symlink refusal and mode preservation in atomicWriteWithBackup / installer targets
+    const victim = path.join(tmpDir, 'victim-config.json');
+    fs.writeFileSync(victim, '{"keep":true}\n', { mode: 0o600 });
+    const symlinkClaude = path.join(tmpDir, '.claude.json');
+    fs.symlinkSync(victim, symlinkClaude);
+
+    const symRun = spawnSync(
+      process.execPath,
+      [installer, '--target', 'claude-code', '--write-claude-json', '--home-dir', tmpDir],
+      { encoding: 'utf8' }
+    );
+    assert.notEqual(symRun.status, 0);
+    assert.match(symRun.stderr, /symbolic link/i);
+    assert.equal(fs.readFileSync(victim, 'utf8'), '{"keep":true}\n');
+
+    fs.unlinkSync(symlinkClaude);
+    execFileSync(process.execPath, [installer, '--target', 'claude-code', '--write-claude-json', '--home-dir', tmpDir], {
+      encoding: 'utf8'
+    });
+    if (process.platform === 'darwin' || process.platform === 'linux') {
+      assert.equal(fs.statSync(symlinkClaude).mode & 0o777, 0o600, 'New .claude.json must default to 0600');
+
+      const customModeFile = path.join(tmpDir, 'custom-mode.json');
+      fs.writeFileSync(customModeFile, '{"a":1}\n', { mode: 0o640 });
+      fs.chmodSync(customModeFile, 0o640);
+      atomicWriteWithBackup(customModeFile, '{"a":2}\n');
+      assert.equal(fs.statSync(customModeFile).mode & 0o777, 0o640, 'Existing file mode 0640 must be preserved');
+      assert.equal(fs.statSync(`${customModeFile}.bak`).mode & 0o777, 0o640, 'Backup file mode 0640 must match');
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('GitHub Actions workflows, compose.yaml, Dockerfile, and SECURITY.md enforce supply-chain and container hardening', () => {
+  const workflowsDir = path.join(REPO_ROOT, '.github', 'workflows');
+  if (fs.existsSync(path.join(REPO_ROOT, '.git'))) {
+    assert.ok(fs.existsSync(workflowsDir), '.github/workflows must exist in git checkouts');
+  }
+  if (fs.existsSync(workflowsDir)) {
+    for (const wfRel of ['.github/workflows/ci.yml', '.github/workflows/release.yml']) {
+      const wf = fs.readFileSync(path.join(REPO_ROOT, wfRel), 'utf8');
+      assert.match(wf, /^permissions:\n\s+contents:\s*read/m, `${wfRel} must set top-level permissions: contents: read`);
+
+      // Every uses: reference must be pinned to a full 40-char commit SHA
+      const usesMatches = [...wf.matchAll(/^\s*-\s*uses:\s*([^\s#]+)/gm)];
+      assert.ok(usesMatches.length > 0, `${wfRel} must contain actions`);
+      for (const m of usesMatches) {
+        assert.match(m[1], /^[^@]+@[0-9a-f]{40}$/, `Unpinned GitHub Action in ${wfRel}: ${m[1]}`);
+      }
+
+      // Every actions/checkout step must set persist-credentials: false
+      const checkoutBlocks = wf.split(/^\s*-\s*uses:\s*actions\/checkout@/m).slice(1);
+      assert.ok(checkoutBlocks.length > 0, `${wfRel} must contain actions/checkout`);
+      for (const block of checkoutBlocks) {
+        const nextStepBoundary = block.split(/^\s*-\s+(?:uses|run|name):/m)[0];
+        assert.match(
+          nextStepBoundary,
+          /with:\s*\n\s+persist-credentials:\s*false/,
+          `actions/checkout in ${wfRel} must set persist-credentials: false`
+        );
+      }
+    }
+  }
+
+  const compose = fs.readFileSync(path.join(REPO_ROOT, 'compose.yaml'), 'utf8');
+  assert.match(compose, /read_only:\s*true/);
+  assert.match(compose, /cap_drop:\s*\n\s*-\s*ALL/);
+  assert.match(compose, /no-new-privileges:true/);
+  assert.match(compose, /pids_limit:\s*64/);
+  assert.match(compose, /mem_limit:\s*256m/);
+  assert.match(compose, /\/tmp:rw,noexec,nosuid/);
+
+  const dockerfile = fs.readFileSync(path.join(REPO_ROOT, 'Dockerfile'), 'utf8');
+  assert.equal(dockerfile.includes('--chown=node:node'), false, 'Dockerfile should keep /app root-owned and immutable');
+  assert.match(dockerfile, /^USER node$/m);
+
+  const secPolicy = fs.readFileSync(path.join(REPO_ROOT, 'SECURITY.md'), 'utf8');
+  assert.match(secPolicy, /redirect:\s*'error'/);
+  assert.match(secPolicy, /persist-credentials:\s*false/);
+  assert.match(secPolicy, /BTCTURK_ALLOW_INSECURE_URLS/);
+  assert.match(secPolicy, /inputSchema/);
 });

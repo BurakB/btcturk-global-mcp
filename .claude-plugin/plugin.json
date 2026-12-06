@@ -1,7 +1,7 @@
 {
   "$schema": "https://json.schemastore.org/plugin.json",
   "name": "btcturk-global",
-  "version": "0.9.11",
+  "version": "0.9.2",
   "description": "Unofficial community plugin to trade spot markets, inspect order books, manage orders and balances, and stream realtime WebSocket events on BtcTurk Global.",
   "author": {
     "name": "BurakB",

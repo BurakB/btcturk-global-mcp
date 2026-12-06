@@ -203,3 +203,262 @@ test('isNotFoundError distinguishes platform missing secrets from real keychain 
   });
   assert.throws(() => winAccessDenied.loadSecret(), /Failed reading secret/);
 });
+
+test('createKeychain strictly validates service/account against injection and rejects control chars in secrets', () => {
+  const hostilePayloads = [
+    '--version',
+    '-w',
+    '.leading-dot',
+    '_leading-underscore',
+    'btcturk"); Start-Process calc; #',
+    "btcturk'); Start-Process calc; #",
+    '$(whoami)',
+    '`id`',
+    'svc; rm -rf /',
+    'svc name with spaces',
+    'svc/../../etc',
+    'svc\ninjected',
+    '',
+    'a'.repeat(65)
+  ];
+
+  for (const bad of hostilePayloads) {
+    assert.throws(() => createKeychain({ service: bad }), /Invalid keychain service/);
+    assert.throws(() => createKeychain({ account: bad }), /Invalid keychain account/);
+  }
+  assert.throws(() => createKeychain({ service: 123 }), /Invalid keychain service/);
+  assert.throws(() => createKeychain({ account: {} }), /Invalid keychain account/);
+
+  const validKc = createKeychain({
+    platform: 'win32',
+    service: 'btcturk-global.mcp_v1',
+    account: 'a'.repeat(64),
+    execFileSyncImpl: () => 'ok'
+  });
+  assert.equal(validKc.service, 'btcturk-global.mcp_v1');
+  assert.equal(validKc.account.length, 64);
+
+  assert.throws(() => validKc.saveSecret('line1\nline2'), /control characters/i);
+  assert.throws(() => validKc.saveSecret('null\x00byte'), /control characters/i);
+});
+
+test('loadSecret and deleteSecret never leak err.stdout or raw child_process error properties', () => {
+  const leakedStdout = 'LEAKED_STDOUT_SECRET_VALUE_98765';
+  const kc = createKeychain({
+    platform: 'darwin',
+    execFileSyncImpl: () => {
+      const err = new Error(`Command failed: ${leakedStdout}`);
+      err.status = 50;
+      err.stdout = Buffer.from(`${leakedStdout}\n`, 'utf8');
+      err.stderr = Buffer.from('errSecInteractionNotAllowed', 'utf8');
+      err.output = [null, err.stdout, err.stderr];
+      throw err;
+    }
+  });
+
+  assert.throws(
+    () => kc.loadSecret(),
+    (err) => {
+      assert.equal(err.message.includes(leakedStdout), false);
+      assert.equal(err.stdout, undefined);
+      assert.equal(err.stderr, undefined);
+      assert.equal(err.output, undefined);
+      assert.match(err.message, /errSecInteractionNotAllowed/);
+      return true;
+    }
+  );
+
+  assert.throws(
+    () => kc.deleteSecret(),
+    (err) => {
+      assert.equal(err.message.includes(leakedStdout), false);
+      assert.equal(err.stdout, undefined);
+      assert.equal(err.output, undefined);
+      return true;
+    }
+  );
+});
+
+test('credentials.json refuses symlinks on both saveCredentials and loadConfig, and tightens permissive POSIX modes', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'btcturk-sym-'));
+  try {
+    const victimFile = path.join(tmpDir, 'victim.json');
+    const originalContent = JSON.stringify({ apiKey: 'victim_pk', apiSecret: 'dmljdGltX3NlY3JldA==' });
+    fs.writeFileSync(victimFile, originalContent, { mode: 0o600 });
+
+    const symlinkCreds = path.join(tmpDir, 'credentials-link.json');
+    fs.symlinkSync(victimFile, symlinkCreds);
+
+    assert.throws(
+      () => saveCredentials({ apiKey: 'attacker_pk', apiSecret: 'YXR0YWNrZXJfc2Vj' }, symlinkCreds, { useKeychain: false }),
+      /symbolic link/i
+    );
+    assert.equal(fs.readFileSync(victimFile, 'utf8'), originalContent);
+
+    const danglingLink = path.join(tmpDir, 'dangling-link.json');
+    fs.symlinkSync(path.join(tmpDir, 'does-not-exist.json'), danglingLink);
+    assert.throws(
+      () => saveCredentials({ apiKey: 'attacker_pk', apiSecret: 'YXR0YWNrZXJfc2Vj' }, danglingLink, { useKeychain: false }),
+      /symbolic link/i
+    );
+
+    const symCfg = loadConfig({
+      BTCTURK_CREDENTIALS_FILE: symlinkCreds,
+      BTCTURK_DISABLE_KEYCHAIN: 'true'
+    });
+    assert.equal(symCfg.credentialSource, 'error');
+    assert.equal(symCfg.apiKey, '');
+    assert.equal(symCfg.apiSecret, '');
+    assert.match(symCfg.credentialError, /symbolic link/i);
+    assert.match(symCfg.configError, /symbolic link/i);
+
+    // Atomic 0600 write inside newly created 0700 directory with no leftover .tmp files
+    const nestedCreds = path.join(tmpDir, 'subconfig', 'credentials.json');
+    saveCredentials({ apiKey: 'pk_atomic', apiSecret: 'c2VjX2F0b21pYw==' }, nestedCreds, { useKeychain: false });
+    const dirEntries = fs.readdirSync(path.dirname(nestedCreds));
+    assert.deepEqual(dirEntries, ['credentials.json']);
+
+    if (process.platform === 'darwin' || process.platform === 'linux') {
+      assert.equal(fs.statSync(path.dirname(nestedCreds)).mode & 0o777, 0o700);
+      assert.equal(fs.statSync(nestedCreds).mode & 0o777, 0o600);
+
+      // Overly permissive 0644 file with plaintext secret is automatically tightened to 0600 and warned
+      fs.chmodSync(nestedCreds, 0o644);
+      assert.equal(fs.statSync(nestedCreds).mode & 0o077, 0o044);
+
+      const tightenedCfg = loadConfig({
+        BTCTURK_CREDENTIALS_FILE: nestedCreds,
+        BTCTURK_DISABLE_KEYCHAIN: 'true'
+      });
+      assert.equal(tightenedCfg.credentialSource, 'file');
+      assert.equal(fs.statSync(nestedCreds).mode & 0o777, 0o600);
+      assert.match(tightenedCfg.securityWarning, /tightened to 0600/);
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('loadConfig fails closed on malformed BTCTURK_MAX_ORDER_NOTIONAL, invalid BTCTURK_ALLOW_TRADING, and hostile URLs', () => {
+  for (const badCap of ['not-a-number', '-100', '0', '0.00', ',,,', 'USDT:100,', '__PROTO__:100', 'USDT:10:20']) {
+    const cfg = loadConfig({
+      BTCTURK_API_KEY: 'pk_ok',
+      BTCTURK_API_SECRET: 'c2VjcmV0X29r',
+      BTCTURK_MAX_ORDER_NOTIONAL: badCap,
+      BTCTURK_DISABLE_KEYCHAIN: 'true',
+      BTCTURK_CREDENTIALS_FILE: '/nonexistent'
+    });
+    assert.ok(cfg.maxOrderNotional, `Expected non-null fail-closed cap for "${badCap}"`);
+    assert.equal(cfg.maxOrderNotional.invalid, true);
+    assert.equal(resolveMaxOrderNotional(cfg.maxOrderNotional, 'USDT'), '0');
+    assert.equal(resolveMaxOrderNotional(cfg.maxOrderNotional, 'TRY'), '0');
+    assert.match(cfg.configError, /BTCTURK_MAX_ORDER_NOTIONAL/);
+    assert.match(cfg.credentialError, /BTCTURK_MAX_ORDER_NOTIONAL/);
+  }
+
+  // Prototype property names on quoteSymbol must never resolve Object.prototype methods
+  const validCap = parseMaxOrderNotional('USDT:250');
+  assert.equal(resolveMaxOrderNotional(validCap, 'toString'), null);
+  assert.equal(resolveMaxOrderNotional(validCap, 'constructor'), null);
+  assert.equal(resolveMaxOrderNotional(validCap, '__proto__'), null);
+
+  // Tampered non-string maxOrderNotional inside credentials.json must also fail closed
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'btcturk-cap-'));
+  try {
+    const credFile = path.join(tmpDir, 'credentials.json');
+    fs.writeFileSync(
+      credFile,
+      JSON.stringify({ apiKey: 'pk_f', apiSecret: 'c2VjX2Y=', maxOrderNotional: { bad: true } }),
+      { mode: 0o600 }
+    );
+    const tamperedCfg = loadConfig({
+      BTCTURK_CREDENTIALS_FILE: credFile,
+      BTCTURK_DISABLE_KEYCHAIN: 'true'
+    });
+    assert.equal(tamperedCfg.maxOrderNotional?.invalid, true);
+    assert.equal(resolveMaxOrderNotional(tamperedCfg.maxOrderNotional, 'USDT'), '0');
+    assert.match(tamperedCfg.credentialError, /BTCTURK_MAX_ORDER_NOTIONAL/);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+
+  // Invalid BTCTURK_ALLOW_TRADING fails closed to false
+  const badTradingCfg = loadConfig({
+    BTCTURK_ALLOW_TRADING: 'disabled',
+    BTCTURK_DISABLE_KEYCHAIN: 'true',
+    BTCTURK_CREDENTIALS_FILE: '/nonexistent'
+  });
+  assert.equal(badTradingCfg.allowTrading, false);
+  assert.match(badTradingCfg.configError, /BTCTURK_ALLOW_TRADING/);
+
+  // Invalid BTCTURK_ALLOW_WITHDRAWALS fails closed to false even if credentials.json has allowWithdrawals=true
+  const tmpWdDir = fs.mkdtempSync(path.join(os.tmpdir(), 'btcturk-wd-'));
+  try {
+    const wdCredFile = path.join(tmpWdDir, 'credentials.json');
+    fs.writeFileSync(
+      wdCredFile,
+      JSON.stringify({ apiKey: 'pk_wd', apiSecret: 'c2VjX3dk', allowWithdrawals: true }),
+      { mode: 0o600 }
+    );
+    const badWdCfg = loadConfig({
+      BTCTURK_CREDENTIALS_FILE: wdCredFile,
+      BTCTURK_ALLOW_WITHDRAWALS: 'disabled',
+      BTCTURK_DISABLE_KEYCHAIN: 'true'
+    });
+    assert.equal(badWdCfg.allowWithdrawals, false);
+    assert.match(badWdCfg.configError, /BTCTURK_ALLOW_WITHDRAWALS/);
+  } finally {
+    fs.rmSync(tmpWdDir, { recursive: true, force: true });
+  }
+
+  // Long slash-heavy URLs complete in O(1)/O(N) without ReDoS backtracking
+  const redosStart = Date.now();
+  const redosCfg = loadConfig({
+    BTCTURK_REST_BASE_URL: `https://api.global.btcturk.com/${'/'.repeat(100_000)}a`,
+    BTCTURK_WS_URL: `wss://ws.global.btcturk.com/${'/'.repeat(100_000)}a`,
+    BTCTURK_DISABLE_KEYCHAIN: 'true',
+    BTCTURK_CREDENTIALS_FILE: '/nonexistent'
+  });
+  assert.ok(Date.now() - redosStart < 200, 'URL length check must short-circuit without ReDoS');
+  assert.equal(redosCfg.restBaseUrl, 'https://api.global.btcturk.com');
+  assert.equal(redosCfg.wsUrl, 'wss://ws.global.btcturk.com');
+  assert.match(redosCfg.configError, /maximum length/);
+
+  // URL scheme & credential validation + allowInsecureUrls parsing
+  const defaultInsecure = loadConfig({ BTCTURK_DISABLE_KEYCHAIN: 'true', BTCTURK_CREDENTIALS_FILE: '/nonexistent' });
+  assert.equal(defaultInsecure.allowInsecureUrls, false);
+
+  const explicitInsecure = loadConfig({
+    BTCTURK_ALLOW_INSECURE_URLS: 'true',
+    BTCTURK_REST_BASE_URL: 'http://127.0.0.1:8080/',
+    BTCTURK_WS_URL: 'ws://127.0.0.1:8081',
+    BTCTURK_DISABLE_KEYCHAIN: 'true',
+    BTCTURK_CREDENTIALS_FILE: '/nonexistent'
+  });
+  assert.equal(explicitInsecure.allowInsecureUrls, true);
+  assert.equal(explicitInsecure.restBaseUrl, 'http://127.0.0.1:8080');
+  assert.equal(explicitInsecure.wsUrl, 'ws://127.0.0.1:8081');
+  assert.equal(explicitInsecure.credentialError, null);
+
+  for (const badRest of ['ftp://evil.example', 'file:///etc/passwd', 'https://user:pass@api.global.btcturk.com', 'https://api.global.btcturk.com?x=1']) {
+    const badCfg = loadConfig({
+      BTCTURK_REST_BASE_URL: badRest,
+      BTCTURK_DISABLE_KEYCHAIN: 'true',
+      BTCTURK_CREDENTIALS_FILE: '/nonexistent'
+    });
+    assert.equal(badCfg.restBaseUrl, 'https://api.global.btcturk.com');
+    assert.match(badCfg.configError, /BTCTURK_REST_BASE_URL/);
+    assert.match(badCfg.credentialError, /BTCTURK_REST_BASE_URL/);
+  }
+
+  for (const badWs of ['https://ws.global.btcturk.com', 'file:///tmp/ws.sock', 'wss://user:pass@ws.global.btcturk.com', 'not a url']) {
+    const badCfg = loadConfig({
+      BTCTURK_WS_URL: badWs,
+      BTCTURK_DISABLE_KEYCHAIN: 'true',
+      BTCTURK_CREDENTIALS_FILE: '/nonexistent'
+    });
+    assert.equal(badCfg.wsUrl, 'wss://ws.global.btcturk.com');
+    assert.match(badCfg.configError, /BTCTURK_WS_URL/);
+    assert.match(badCfg.credentialError, /BTCTURK_WS_URL/);
+  }
+});

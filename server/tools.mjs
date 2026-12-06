@@ -1,10 +1,13 @@
+import { normalizeNonceMs } from './auth.mjs';
 import { maskApiKey, resolveMaxOrderNotional } from './config.mjs';
-import { BtcTurkApiError } from './errors.mjs';
+import { BtcTurkApiError, sanitizeErrorText } from './errors.mjs';
 import {
+  assertSafeSymbol,
   compareDecimals,
   estimateMarketOrderFill,
   normalizePairSymbol,
   validateOrderInput,
+  validateToolArguments,
   validateWithdrawalInput
 } from './validation.mjs';
 import { captureWebSocketSnapshot } from './ws-client.mjs';
@@ -38,12 +41,14 @@ const WRITE_IDEMPOTENT = {
 };
 
 function evaluateNotionalCap(capConfig, quoteSymbol, estimatedNotional) {
-  const cap = resolveMaxOrderNotional(capConfig, quoteSymbol);
+  const cap = resolveMaxOrderNotional(capConfig, quoteSymbol)
+    ?? capConfig?.defaultCap
+    ?? (capConfig?.invalid || capConfig?.failClosed ? '0' : null);
   if (!cap) {
     return { configured: false, cap: null, quoteAsset: quoteSymbol, estimatedNotional, withinLimit: true };
   }
-  if (!estimatedNotional) {
-    return { configured: true, cap, quoteAsset: quoteSymbol, estimatedNotional: null, withinLimit: false };
+  if (!estimatedNotional || capConfig?.invalid || capConfig?.failClosed) {
+    return { configured: true, cap, quoteAsset: quoteSymbol, estimatedNotional: estimatedNotional ?? null, withinLimit: false };
   }
   return {
     configured: true,
@@ -120,10 +125,12 @@ export function createTools({ client, config, wsCaptureFn = captureWebSocketSnap
         properties: {
           pairSymbol: {
             type: 'string',
+            maxLength: 20,
             description: 'Optional filter for a specific pair (e.g. "BTCUSDT" or "BTC_USDT") to return compact metadata instead of the full list.'
           },
           currencySymbol: {
             type: 'string',
+            maxLength: 20,
             description: 'Optional filter for a specific currency symbol (e.g. "BTC", "USDT").'
           },
           summaryOnly: {
@@ -142,15 +149,21 @@ export function createTools({ client, config, wsCaptureFn = captureWebSocketSnap
         }
       },
       handler: async (args = {}) => {
+        const cleanPairArg = typeof args.pairSymbol === 'string' && args.pairSymbol.trim()
+          ? assertSafeSymbol(args.pairSymbol, 'pairSymbol', 20)
+          : null;
+        const cleanCurrArg = typeof args.currencySymbol === 'string' && args.currencySymbol.trim()
+          ? assertSafeSymbol(args.currencySymbol, 'currencySymbol', 20)
+          : null;
         const res = await client.getExchangeInfo({ forceRefresh: Boolean(args.forceRefresh) });
-        const hasFilter = Boolean(args.pairSymbol || args.currencySymbol);
+        const hasFilter = Boolean(cleanPairArg || cleanCurrArg);
         const useSummary = args.summaryOnly === true || (!hasFilter && !args.full && args.summaryOnly !== false);
         if (!hasFilter && !useSummary) {
           return res;
         }
         const data = res?.data ?? {};
-        const pairFilter = args.pairSymbol ? normalizePairSymbol(args.pairSymbol) : null;
-        const currFilter = args.currencySymbol ? args.currencySymbol.trim().toUpperCase() : null;
+        const pairFilter = cleanPairArg ? normalizePairSymbol(cleanPairArg) : null;
+        const currFilter = cleanCurrArg ? cleanCurrArg.toUpperCase() : null;
         const filteredSymbols = pairFilter
           ? (data.symbols ?? []).filter((s) => normalizePairSymbol(s.name) === pairFilter)
           : (data.symbols ?? []);
@@ -209,10 +222,12 @@ export function createTools({ client, config, wsCaptureFn = captureWebSocketSnap
         properties: {
           pairSymbol: {
             type: 'string',
+            maxLength: 20,
             description: 'Optional pair symbol (e.g. "BTCUSDT" or "BTC_USDT"). Omit for all pairs.'
           },
           quoteAsset: {
             type: 'string',
+            maxLength: 20,
             description: 'Optional local filter by quote asset (denominatorSymbol, e.g. "USDT", "TRY").'
           },
           limit: {
@@ -223,13 +238,16 @@ export function createTools({ client, config, wsCaptureFn = captureWebSocketSnap
         }
       },
       handler: async (args = {}) => {
+        const cleanQuote = typeof args.quoteAsset === 'string' && args.quoteAsset.trim()
+          ? assertSafeSymbol(args.quoteAsset, 'quoteAsset', 20)
+          : null;
         const res = await client.getTicker({ pairSymbol: args.pairSymbol });
-        if (!Array.isArray(res?.data) || (!args.quoteAsset && !args.limit)) {
+        if (!Array.isArray(res?.data) || (!cleanQuote && !args.limit)) {
           return res;
         }
         let items = res.data;
-        if (args.quoteAsset) {
-          const qa = args.quoteAsset.trim().toUpperCase();
+        if (cleanQuote) {
+          const qa = cleanQuote.toUpperCase();
           items = items.filter((item) => item.denominatorSymbol?.toUpperCase() === qa);
         }
         if (args.limit !== undefined && args.limit !== null) {
@@ -721,6 +739,7 @@ export function createTools({ client, config, wsCaptureFn = captureWebSocketSnap
           ids: {
             type: 'array',
             minItems: 1,
+            maxItems: 500,
             items: { type: 'integer', minimum: 1 },
             description: 'Array of open order ids to cancel.'
           }
@@ -880,10 +899,11 @@ export function createTools({ client, config, wsCaptureFn = captureWebSocketSnap
             description: 'Channels to join (e.g. [{"channel":"ticker","event":"BTCUSDT"}]).',
             items: {
               type: 'object',
+              additionalProperties: false,
               required: ['channel', 'event'],
               properties: {
                 channel: { type: 'string', enum: ['ticker', 'trade', 'orderbook', 'obdiff'] },
-                event: { type: 'string', description: 'Pair symbol like "BTCUSDT", or "all" for ticker.' }
+                event: { type: 'string', minLength: 1, maxLength: 20, description: 'Pair symbol like "BTCUSDT", or "all" for ticker.' }
               }
             }
           },
@@ -904,22 +924,69 @@ export function createTools({ client, config, wsCaptureFn = captureWebSocketSnap
         }
       },
       handler: async (args = {}) => {
-        if (args.authenticate && (config.credentialError || !config.apiKey || !config.apiSecret)) {
+        if (
+          !config.wsUrl ||
+          typeof config.wsUrl !== 'string' ||
+          config.wsUrl.length > 2048 ||
+          /[\x00-\x1f\x7f\\\s]/.test(config.wsUrl)
+        ) {
+          throw new BtcTurkApiError('Invalid wsUrl configuration.', { status: 400, source: 'local' });
+        }
+        let parsedWsUrl;
+        try {
+          parsedWsUrl = new URL(config.wsUrl);
+        } catch {
+          throw new BtcTurkApiError('Invalid wsUrl configuration: must be a valid URL.', {
+            status: 400,
+            source: 'local'
+          });
+        }
+        if (parsedWsUrl.protocol !== 'wss:' && parsedWsUrl.protocol !== 'ws:') {
+          throw new BtcTurkApiError(`Unsupported wsUrl protocol "${parsedWsUrl.protocol}". Expected wss:.`, {
+            status: 400,
+            source: 'local'
+          });
+        }
+        if (
+          !parsedWsUrl.hostname ||
+          parsedWsUrl.username ||
+          parsedWsUrl.password ||
+          parsedWsUrl.hash ||
+          config.wsUrl.includes('@') ||
+          config.wsUrl.includes('#')
+        ) {
+          throw new BtcTurkApiError(
+            'Invalid wsUrl configuration: embedded credentials and URL fragments are forbidden.',
+            { status: 400, source: 'local' }
+          );
+        }
+        const wantAuth = Boolean(args.authenticate);
+        if (wantAuth && parsedWsUrl.protocol !== 'wss:' && config.allowInsecureUrls !== true) {
+          throw new BtcTurkApiError(
+            'Refusing authenticated WebSocket connection over non-WSS wsUrl. Use wss:// or set allowInsecureUrls=true for local testing.',
+            { status: 400, source: 'local' }
+          );
+        }
+        if (wantAuth && (config.credentialError || !config.apiKey || !config.apiSecret)) {
           throw new BtcTurkApiError(
             config.credentialError || 'WebSocket authentication requires BTCTURK_API_KEY and BTCTURK_API_SECRET with the WebSocket permission.',
             { status: 401, source: 'local' }
           );
         }
+        const safeSubscriptions = (args.subscriptions ?? []).map((sub) => ({
+          channel: sub.channel,
+          event: assertSafeSymbol(sub.event, 'event', 20)
+        }));
         return wsCaptureFn({
           wsUrl: config.wsUrl,
-          apiKey: config.apiKey,
-          apiSecret: config.apiSecret,
+          ...(wantAuth ? { apiKey: config.apiKey, apiSecret: config.apiSecret } : {}),
           nonceMs: config.nonceMs,
           nextStamp: client.nextStamp,
-          authenticate: Boolean(args.authenticate),
-          subscriptions: args.subscriptions ?? [],
+          authenticate: wantAuth,
+          subscriptions: safeSubscriptions,
           durationMs: args.durationMs ?? 2000,
-          maxMessages: args.maxMessages ?? 50
+          maxMessages: args.maxMessages ?? 50,
+          ...(config.allowInsecureUrls === true ? { allowInsecureWs: true, allowInsecureUrls: true } : {})
         });
       }
     },
@@ -940,15 +1007,17 @@ export function createTools({ client, config, wsCaptureFn = captureWebSocketSnap
       },
       handler: async (args = {}) => {
         const status = {
-          configured: Boolean(config.apiKey && config.apiSecret && !config.credentialError),
+          configured: Boolean(config.apiKey && config.apiSecret && !config.credentialError && !config.configError),
           credentialSource: config.credentialSource,
           secretStorage: config.secretStorage,
           credentialError: config.credentialError ?? null,
+          ...(config.configError ? { configError: config.configError } : {}),
+          ...(config.securityWarning ? { securityWarning: config.securityWarning } : {}),
           maskedApiKey: maskApiKey(config.apiKey),
           credentialsFile: config.credentialsFile,
           restBaseUrl: config.restBaseUrl,
           wsUrl: config.wsUrl,
-          nonceMs: config.nonceMs ?? 5000,
+          nonceMs: normalizeNonceMs(config.nonceMs) ?? 5000,
           allowTrading: config.allowTrading,
           allowWithdrawals: config.allowWithdrawals,
           maxOrderNotional: config.maxOrderNotional ?? null
@@ -971,7 +1040,7 @@ export function createTools({ client, config, wsCaptureFn = captureWebSocketSnap
           } catch (err) {
             status.connectivity = {
               reachable: false,
-              error: err?.message || String(err)
+              error: sanitizeErrorText(err?.message || String(err))
             };
           }
         }
@@ -996,7 +1065,8 @@ export function createTools({ client, config, wsCaptureFn = captureWebSocketSnap
       if (!tool) {
         throw new BtcTurkApiError(`Unknown tool: ${name}`, { status: 404, source: 'local' });
       }
-      return tool.handler(args ?? {});
+      const validatedArgs = validateToolArguments(tool.inputSchema, args, name);
+      return tool.handler(validatedArgs);
     }
   };
 }

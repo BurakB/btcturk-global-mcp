@@ -1,7 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/google-gemini/gemini-cli/main/packages/cli/schemas/gemini-extension.json",
   "name": "btcturk-global",
-  "version": "0.9.11",
+  "version": "0.9.2",
   "description": "Unofficial community BtcTurk Global spot trading, market data, order management, and WebSocket integration via MCP.",
   "contextFileName": "GEMINI.md",
   "settings": [

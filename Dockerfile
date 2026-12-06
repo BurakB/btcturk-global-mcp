@@ -11,27 +11,27 @@ WORKDIR /app
 ENV NODE_ENV=production \
     BTCTURK_DISABLE_KEYCHAIN=true
 
-COPY --chown=node:node \
-  package.json LICENSE README.md \
+COPY \
+  package.json LICENSE README.md SECURITY.md \
   plugin.json mcp.json mcp_config.json .mcp.json \
   gemini-extension.json manifest.json \
   AGENTS.md CLAUDE.md GEMINI.md \
   ./
 
-COPY --chown=node:node .claude-plugin ./.claude-plugin
-COPY --chown=node:node .cursor-plugin ./.cursor-plugin
-COPY --chown=node:node .cursor ./.cursor
-COPY --chown=node:node .github ./.github
-COPY --chown=node:node .vscode ./.vscode
-COPY --chown=node:node .codex-plugin ./.codex-plugin
-COPY --chown=node:node agents ./agents
-COPY --chown=node:node assets ./assets
-COPY --chown=node:node bin ./bin
-COPY --chown=node:node commands ./commands
-COPY --chown=node:node rules ./rules
-COPY --chown=node:node scripts ./scripts
-COPY --chown=node:node server ./server
-COPY --chown=node:node skills ./skills
+COPY .claude-plugin ./.claude-plugin
+COPY .cursor-plugin ./.cursor-plugin
+COPY .cursor ./.cursor
+COPY .github ./.github
+COPY .vscode ./.vscode
+COPY .codex-plugin ./.codex-plugin
+COPY agents ./agents
+COPY assets ./assets
+COPY bin ./bin
+COPY commands ./commands
+COPY rules ./rules
+COPY scripts ./scripts
+COPY server ./server
+COPY skills ./skills
 
 USER node
 
@@ -39,7 +39,10 @@ ENTRYPOINT ["node", "/app/server/index.mjs"]
 
 FROM runtime AS test
 
-COPY --chown=node:node test ./test
+USER root
+COPY Dockerfile compose.yaml ./
+COPY test ./test
+USER node
 
 ENV RUN_LIVE_SMOKE=0
 

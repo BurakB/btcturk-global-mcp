@@ -28,6 +28,7 @@ if (args.includes('--help') || args.includes('-h')) {
       '  BTCTURK_MAX_ORDER_NOTIONAL    Optional per-order cap (e.g. "100" or "USDT:100,TRY:3500")',
       '  BTCTURK_NONCE_MS              Optional X-Nonce window in ms (default 5000, max 60000)',
       '  BTCTURK_CREDENTIALS_FILE      Optional path to JSON credentials file',
+      '  BTCTURK_ALLOW_INSECURE_URLS   "false" (default); set "true" only for local http/ws testing',
       '',
       'Setup helper:',
       '  node ./bin/install.mjs --target <platform> --configure',
@@ -36,5 +37,12 @@ if (args.includes('--help') || args.includes('-h')) {
   );
   process.exit(0);
 }
+
+process.on('unhandledRejection', (reason) => {
+  const secret = (process.env.BTCTURK_API_SECRET || '').trim();
+  const raw = String(reason?.message || reason || 'unknown error');
+  const safe = secret ? raw.split(secret).join('[REDACTED]') : raw;
+  process.stderr.write(`[btcturk-global-mcp] Unhandled rejection: ${safe}\n`);
+});
 
 startServer();

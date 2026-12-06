@@ -3,6 +3,8 @@ import { execFileSync } from 'node:child_process';
 const DEFAULT_SERVICE = 'btcturk-global-mcp';
 const DEFAULT_ACCOUNT = 'api-secret';
 const DEFAULT_EXEC_TIMEOUT_MS = 10_000;
+const KEYCHAIN_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+const CONTROL_CHAR_PATTERN = /[\x00-\x1f\x7f]/;
 
 function isNotFoundError(err, platform) {
   const stderr = (err?.stderr?.toString?.() || '').trim();
@@ -28,6 +30,46 @@ function isNotFoundError(err, platform) {
   return false;
 }
 
+function validateKeychainIdentifier(value, fieldName) {
+  if (typeof value !== 'string' || !KEYCHAIN_ID_PATTERN.test(value)) {
+    throw new Error(
+      `Invalid keychain ${fieldName}: must match /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.`
+    );
+  }
+  return value;
+}
+
+function sanitizeKeychainReadError(err, platform) {
+  const status = err?.status ?? err?.code ?? 'unknown';
+  const rawStdout =
+    typeof err?.stdout === 'string'
+      ? err.stdout
+      : Buffer.isBuffer(err?.stdout)
+        ? err.stdout.toString('utf8')
+        : '';
+  const rawStderr =
+    typeof err?.stderr === 'string'
+      ? err.stderr
+      : Buffer.isBuffer(err?.stderr)
+        ? err.stderr.toString('utf8')
+        : '';
+
+  // Prefer stderr only; fall back to err.message only if stderr is empty, and scrub any stdout fragment.
+  let detail = (rawStderr || String(err?.message || '')).trim();
+  if (rawStdout) {
+    detail = detail.split(rawStdout).join('[REDACTED]');
+    const trimmedOut = rawStdout.trim();
+    if (trimmedOut) {
+      detail = detail.split(trimmedOut).join('[REDACTED]');
+    }
+  }
+  detail = detail.replace(/[\x00-\x1f\x7f]+/g, ' ').trim().slice(0, 160);
+
+  return new Error(
+    `Failed reading secret from OS keychain on ${platform} (exit ${status})${detail ? `: ${detail}` : ''}`
+  );
+}
+
 /**
  * Zero-dependency OS Keychain / Credential Manager adapter supporting:
  * - macOS (`security`)
@@ -45,9 +87,13 @@ function isNotFoundError(err, platform) {
 export function createKeychain(options = {}) {
   const platform = options.platform ?? process.platform;
   const runExec = options.execFileSyncImpl ?? execFileSync;
-  const service = options.service ?? DEFAULT_SERVICE;
-  const account = options.account ?? DEFAULT_ACCOUNT;
-  const timeoutMs = options.timeoutMs ?? DEFAULT_EXEC_TIMEOUT_MS;
+  const service = validateKeychainIdentifier(options.service ?? DEFAULT_SERVICE, 'service');
+  const account = validateKeychainIdentifier(options.account ?? DEFAULT_ACCOUNT, 'account');
+  const rawTimeout = options.timeoutMs ?? DEFAULT_EXEC_TIMEOUT_MS;
+  const timeoutMs =
+    typeof rawTimeout === 'number' && Number.isFinite(rawTimeout) && rawTimeout > 0
+      ? Math.trunc(rawTimeout)
+      : DEFAULT_EXEC_TIMEOUT_MS;
 
   function isSupported() {
     return platform === 'darwin' || platform === 'linux' || platform === 'win32';
@@ -58,6 +104,9 @@ export function createKeychain(options = {}) {
       throw new Error('Secret must be a non-empty string.');
     }
     const clean = secret.trim();
+    if (CONTROL_CHAR_PATTERN.test(clean)) {
+      throw new Error('Secret must not contain control characters.');
+    }
 
     try {
       if (platform === 'darwin') {
@@ -86,8 +135,8 @@ export function createKeychain(options = {}) {
           '$sec = [Console]::In.ReadToEnd().Trim()',
           '[void][Windows.Security.Credentials.PasswordVault,Windows.Security.Credentials,ContentType=WindowsRuntime]',
           '$vault = New-Object Windows.Security.Credentials.PasswordVault',
-          `try { $old = $vault.Retrieve("${service}", "${account}"); $vault.Remove($old) } catch {}`,
-          `$cred = New-Object Windows.Security.Credentials.PasswordCredential("${service}", "${account}", $sec)`,
+          `try { $old = $vault.Retrieve('${service}', '${account}'); $vault.Remove($old) } catch {}`,
+          `$cred = New-Object Windows.Security.Credentials.PasswordCredential('${service}', '${account}', $sec)`,
           '$vault.Add($cred)'
         ].join('; ');
         runExec(
@@ -132,7 +181,7 @@ export function createKeychain(options = {}) {
           '$ErrorActionPreference = "Stop"',
           '[void][Windows.Security.Credentials.PasswordVault,Windows.Security.Credentials,ContentType=WindowsRuntime]',
           '$vault = New-Object Windows.Security.Credentials.PasswordVault',
-          `$cred = $vault.Retrieve("${service}", "${account}")`,
+          `$cred = $vault.Retrieve('${service}', '${account}')`,
           '$cred.RetrievePassword()',
           '[Console]::Out.Write($cred.Password)'
         ].join('; ');
@@ -147,7 +196,7 @@ export function createKeychain(options = {}) {
       if (isNotFoundError(err, platform)) {
         return null;
       }
-      throw new Error(`Failed reading secret from OS keychain: ${err?.message || err}`);
+      throw sanitizeKeychainReadError(err, platform);
     }
     return null;
   }
@@ -176,7 +225,7 @@ export function createKeychain(options = {}) {
           '$ErrorActionPreference = "Stop"',
           '[void][Windows.Security.Credentials.PasswordVault,Windows.Security.Credentials,ContentType=WindowsRuntime]',
           '$vault = New-Object Windows.Security.Credentials.PasswordVault',
-          `$cred = $vault.Retrieve("${service}", "${account}")`,
+          `$cred = $vault.Retrieve('${service}', '${account}')`,
           '$vault.Remove($cred)'
         ].join('; ');
         runExec('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psScript], {
@@ -189,7 +238,7 @@ export function createKeychain(options = {}) {
       if (isNotFoundError(err, platform)) {
         return false;
       }
-      throw err;
+      throw new Error(`OS keychain delete failed on ${platform} (exit ${err?.status ?? 'unknown'}).`);
     }
     return false;
   }

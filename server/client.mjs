@@ -2,11 +2,31 @@ import { randomUUID } from 'node:crypto';
 import { buildAuthHeaders, createStampGenerator, defaultStampGenerator } from './auth.mjs';
 import { BtcTurkApiError, parseApiError } from './errors.mjs';
 import { SlidingWindowRateLimiter } from './rate-limiter.mjs';
-import { normalizeDecimalString, normalizePairSymbol, validateWithdrawalInput } from './validation.mjs';
+import {
+  assertSafeSymbol,
+  encodeSafePathSegment,
+  normalizeDecimalString,
+  normalizePairSymbol,
+  validateOrderInput,
+  validateWithdrawalInput
+} from './validation.mjs';
+
+export const MAX_RESPONSE_BODY_BYTES = 10 * 1024 * 1024;
 
 const EXCHANGE_INFO_CACHE_MS = 30_000;
 const MIN_VOLUME_DATE_MS = Date.UTC(2009, 0, 9);
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+const CONTROL_CHAR_REGEX = /[\x00-\x1f\x7f]/;
+const MAX_URL_LENGTH = 2048;
+const MAX_PATH_LENGTH = 512;
+
+function trimTrailingSlashes(str) {
+  let end = str.length;
+  while (end > 0 && str.charCodeAt(end - 1) === 47) {
+    end -= 1;
+  }
+  return end === str.length ? str : str.slice(0, end);
+}
 
 function cleanParam(value) {
   if (value === undefined || value === null) {
@@ -53,8 +73,20 @@ function serializeQuery(query) {
 }
 
 function assertPositiveId(value, name) {
-  const num = Number(value);
-  if (!Number.isFinite(num) || num <= 0 || !Number.isInteger(num)) {
+  let num;
+  if (typeof value === 'number') {
+    num = value;
+  } else if (typeof value === 'string') {
+    if (CONTROL_CHAR_REGEX.test(value)) {
+      num = NaN;
+    } else {
+      const trimmed = value.trim();
+      num = /^[1-9]\d{0,15}$/.test(trimmed) ? Number(trimmed) : NaN;
+    }
+  } else {
+    num = NaN;
+  }
+  if (!Number.isSafeInteger(num) || num <= 0) {
     throw new BtcTurkApiError(`${name} must be a positive integer.`, {
       status: 400,
       source: 'local',
@@ -63,6 +95,212 @@ function assertPositiveId(value, name) {
     });
   }
   return num;
+}
+
+function validateSymbolList(value, fieldName) {
+  if (Array.isArray(value)) {
+    return value.map((entry) => assertSafeSymbol(entry, fieldName));
+  }
+  return assertSafeSymbol(value, fieldName);
+}
+
+function getHeaderCaseInsensitive(headers, targetName) {
+  if (!headers) {
+    return null;
+  }
+  if (typeof headers.get === 'function') {
+    return headers.get(targetName);
+  }
+  const lowerTarget = targetName.toLowerCase();
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.toLowerCase() === lowerTarget) {
+      return Array.isArray(v) ? v[0] : v;
+    }
+  }
+  return null;
+}
+
+function validateRestBaseUrl(rawBaseUrl, { requireHttps = false, allowInsecureUrls = false } = {}) {
+  if (
+    !rawBaseUrl ||
+    typeof rawBaseUrl !== 'string' ||
+    rawBaseUrl.length > MAX_URL_LENGTH ||
+    /[\x00-\x1f\x7f\\\s]/.test(rawBaseUrl)
+  ) {
+    throw new BtcTurkApiError('Invalid restBaseUrl configuration.', {
+      status: 400,
+      source: 'local'
+    });
+  }
+  let parsed;
+  try {
+    parsed = new URL(rawBaseUrl);
+  } catch {
+    throw new BtcTurkApiError('Invalid restBaseUrl configuration: must be a valid URL.', {
+      status: 400,
+      source: 'local'
+    });
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+    throw new BtcTurkApiError(`Unsupported restBaseUrl protocol "${parsed.protocol}". Expected https:.`, {
+      status: 400,
+      source: 'local'
+    });
+  }
+  if (
+    !parsed.hostname ||
+    parsed.username ||
+    parsed.password ||
+    parsed.search ||
+    parsed.hash ||
+    rawBaseUrl.includes('@') ||
+    rawBaseUrl.includes('?') ||
+    rawBaseUrl.includes('#')
+  ) {
+    throw new BtcTurkApiError(
+      'Invalid restBaseUrl configuration: embedded credentials, query strings, and URL fragments are forbidden.',
+      { status: 400, source: 'local' }
+    );
+  }
+  if (parsed.pathname.includes('..') || parsed.pathname.includes('%')) {
+    throw new BtcTurkApiError('Invalid restBaseUrl pathname.', {
+      status: 400,
+      source: 'local'
+    });
+  }
+  if (requireHttps && parsed.protocol !== 'https:' && allowInsecureUrls !== true) {
+    throw new BtcTurkApiError(
+      'Refusing to send authenticated request over non-HTTPS restBaseUrl. Use https:// or set allowInsecureUrls=true for local testing.',
+      { status: 400, source: 'local' }
+    );
+  }
+  return parsed;
+}
+
+function buildValidatedRequestUrl(parsedBase, path, query) {
+  if (
+    typeof path !== 'string' ||
+    path.length > MAX_PATH_LENGTH ||
+    !path.startsWith('/') ||
+    path.startsWith('//') ||
+    CONTROL_CHAR_REGEX.test(path) ||
+    path.includes('..') ||
+    path.includes('\\') ||
+    path.includes('%') ||
+    path.includes('?') ||
+    path.includes('#') ||
+    /\s/.test(path) ||
+    path.includes('/./') ||
+    path.endsWith('/.')
+  ) {
+    throw new BtcTurkApiError(`Invalid or unsafe API request path: ${String(path).slice(0, 128)}`, {
+      status: 400,
+      source: 'local',
+      code: 1038,
+      apiMessage: 'INVALID_REQUEST_ERROR'
+    });
+  }
+  const basePath = parsedBase.pathname === '/' ? '' : trimTrailingSlashes(parsedBase.pathname);
+  const expectedPathname = `${basePath}${path}`;
+  const resolved = new URL(`${expectedPathname}${serializeQuery(query)}`, parsedBase.origin);
+  if (resolved.origin !== parsedBase.origin || resolved.pathname !== expectedPathname) {
+    throw new BtcTurkApiError('Request path traversal or origin mismatch blocked.', {
+      status: 400,
+      source: 'local',
+      code: 1038,
+      apiMessage: 'INVALID_REQUEST_ERROR'
+    });
+  }
+  return resolved.toString();
+}
+
+async function readBoundedResponseText(response, maxBytes, controller, method, path) {
+  const contentLengthRaw = getHeaderCaseInsensitive(response.headers, 'content-length');
+  if (contentLengthRaw !== null && contentLengthRaw !== '') {
+    const declaredBytes = Number(String(contentLengthRaw).trim());
+    if (Number.isFinite(declaredBytes) && declaredBytes > maxBytes) {
+      controller.abort();
+      throw new BtcTurkApiError(
+        `Response from ${method} ${path} exceeded maximum allowed body size (${maxBytes} bytes; Content-Length: ${declaredBytes}).`,
+        { status: 502, source: 'local' }
+      );
+    }
+  }
+
+  if (response.body && typeof response.body.getReader === 'function') {
+    const reader = response.body.getReader();
+    const chunks = [];
+    let totalBytes = 0;
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) {
+          break;
+        }
+        const chunkBuf = Buffer.isBuffer(value)
+          ? value
+          : value instanceof Uint8Array
+            ? Buffer.from(value.buffer, value.byteOffset, value.byteLength)
+            : Buffer.from(String(value), 'utf8');
+        totalBytes += chunkBuf.byteLength;
+        if (totalBytes > maxBytes) {
+          try {
+            reader.cancel().catch(() => {});
+          } catch {
+            // Ignore cancel failure
+          }
+          controller.abort();
+          throw new BtcTurkApiError(
+            `Response body from ${method} ${path} exceeded maximum allowed size (${maxBytes} bytes).`,
+            { status: 502, source: 'local' }
+          );
+        }
+        chunks.push(chunkBuf);
+      }
+    } finally {
+      try {
+        reader.releaseLock();
+      } catch {
+        // Ignore if already released
+      }
+    }
+    return Buffer.concat(chunks, totalBytes).toString('utf8');
+  }
+
+  if (response.body && typeof response.body[Symbol.asyncIterator] === 'function') {
+    const chunks = [];
+    let totalBytes = 0;
+    for await (const chunk of response.body) {
+      const chunkBuf = Buffer.isBuffer(chunk)
+        ? chunk
+        : chunk instanceof Uint8Array
+          ? Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength)
+          : Buffer.from(String(chunk), 'utf8');
+      totalBytes += chunkBuf.byteLength;
+      if (totalBytes > maxBytes) {
+        if (typeof response.body.destroy === 'function') {
+          response.body.destroy();
+        }
+        controller.abort();
+        throw new BtcTurkApiError(
+          `Response body from ${method} ${path} exceeded maximum allowed size (${maxBytes} bytes).`,
+          { status: 502, source: 'local' }
+        );
+      }
+      chunks.push(chunkBuf);
+    }
+    return Buffer.concat(chunks, totalBytes).toString('utf8');
+  }
+
+  const rawText = await response.text();
+  const byteLength = Buffer.byteLength(rawText, 'utf8');
+  if (byteLength > maxBytes) {
+    throw new BtcTurkApiError(
+      `Response body from ${method} ${path} exceeded maximum allowed size (${maxBytes} bytes; received ${byteLength} bytes).`,
+      { status: 502, source: 'local' }
+    );
+  }
+  return rawText;
 }
 
 function attachIdempotencyOnError(err, idField, idValue, recoveryHint) {
@@ -103,6 +341,7 @@ export class BtcTurkGlobalClient {
     this.maxGet429RetrySeconds = options.maxGet429RetrySeconds ?? 5;
     this.rateLimiter = options.rateLimiter ?? new SlidingWindowRateLimiter({ nowFn: this.nowFn, sleepFn: this.sleepFn });
     this.requestTimeoutMs = options.requestTimeoutMs ?? 15_000;
+    this.maxResponseBytes = options.maxResponseBytes ?? MAX_RESPONSE_BODY_BYTES;
     this.nextStamp = options.nextStamp ?? (options.nowFn ? createStampGenerator(this.nowFn) : defaultStampGenerator);
     this.exchangeInfoCache = null;
     this.exchangeInfoCachedAt = 0;
@@ -138,6 +377,12 @@ export class BtcTurkGlobalClient {
       _retried429 = false
     } = req;
 
+    const parsedBase = validateRestBaseUrl(this.config.restBaseUrl, {
+      requireHttps: Boolean(auth),
+      allowInsecureUrls: this.config.allowInsecureUrls === true
+    });
+    const url = buildValidatedRequestUrl(parsedBase, path, query);
+
     const headers = {};
     if (auth) {
       if (this.config.credentialError) {
@@ -164,7 +409,6 @@ export class BtcTurkGlobalClient {
       headers['Content-Type'] = 'application/json';
     }
 
-    const url = `${this.config.restBaseUrl}${path}${serializeQuery(query)}`;
     await this.rateLimiter.acquire();
 
     if (auth) {
@@ -181,7 +425,11 @@ export class BtcTurkGlobalClient {
     }
 
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), this.requestTimeoutMs);
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, this.requestTimeoutMs);
     let response;
     let headersReceivedAt;
     let rawText;
@@ -190,12 +438,25 @@ export class BtcTurkGlobalClient {
         method,
         headers,
         body: sendBody ? JSON.stringify(body) : undefined,
+        redirect: 'error',
         signal: controller.signal
       });
       headersReceivedAt = this.nowFn();
-      rawText = await response.text();
+      if (response.status >= 300 && response.status < 400) {
+        controller.abort();
+        throw new BtcTurkApiError(
+          `Refusing HTTP ${response.status} redirect on ${method} ${path}.`,
+          { status: 502, source: 'local' }
+        );
+      }
+      rawText = await readBoundedResponseText(response, this.maxResponseBytes, controller, method, path);
     } catch (err) {
-      const reason = err?.name === 'AbortError' ? `Request timed out after ${this.requestTimeoutMs}ms` : err?.message || String(err);
+      if (err instanceof BtcTurkApiError) {
+        throw err;
+      }
+      const reason = timedOut || err?.name === 'AbortError'
+        ? `Request timed out after ${this.requestTimeoutMs}ms`
+        : err?.message || String(err);
       throw new BtcTurkApiError(`Network error calling ${method} ${path}: ${reason}`, { status: 503, source: 'local' });
     } finally {
       clearTimeout(timer);
@@ -347,21 +608,24 @@ export class BtcTurkGlobalClient {
   }
 
   async findSymbolInfo(pairSymbol) {
-    const normalized = normalizePairSymbol(pairSymbol);
+    const cleanPair = assertSafeSymbol(pairSymbol, 'pairSymbol');
+    const normalized = normalizePairSymbol(cleanPair);
     const info = await this.getExchangeInfo();
     const symbols = info?.data?.symbols ?? [];
     return symbols.find((s) => normalizePairSymbol(s.name) === normalized) ?? null;
   }
 
   async getTicker({ pairSymbol } = {}) {
+    const cleanPair = cleanParam(pairSymbol);
+    const safePair = cleanPair !== undefined ? assertSafeSymbol(cleanPair, 'pairSymbol') : undefined;
     return this.request({
       method: 'GET',
       path: '/api/v2/ticker',
-      query: pairSymbol ? { pairSymbol } : undefined
+      query: safePair ? { pairSymbol: safePair } : undefined
     });
   }
 
-  async getTickerByCurrency({ symbol }) {
+  async getTickerByCurrency({ symbol } = {}) {
     if (!symbol || typeof symbol !== 'string' || !symbol.trim()) {
       throw new BtcTurkApiError('symbol is required for GET /api/v2/ticker/currency.', {
         status: 400,
@@ -370,10 +634,11 @@ export class BtcTurkGlobalClient {
         apiMessage: 'INVALID_REQUEST_ERROR'
       });
     }
+    const safeSymbol = assertSafeSymbol(symbol, 'symbol');
     return this.request({
       method: 'GET',
       path: '/api/v2/ticker/currency',
-      query: { symbol: symbol.trim() }
+      query: { symbol: safeSymbol }
     });
   }
 
@@ -386,9 +651,10 @@ export class BtcTurkGlobalClient {
         apiMessage: 'INVALID_REQUEST_ERROR'
       });
     }
+    const safePair = assertSafeSymbol(pairSymbol, 'pairSymbol');
     if (limit !== undefined && limit !== null) {
       const n = Number(limit);
-      if (!Number.isInteger(n) || n <= 0) {
+      if (!Number.isSafeInteger(n) || n <= 0 || typeof limit === 'boolean') {
         throw new BtcTurkApiError('limit must be a positive integer (values > 100 are clamped by the API to 100).', {
           status: 400,
           source: 'local',
@@ -400,7 +666,7 @@ export class BtcTurkGlobalClient {
     return this.request({
       method: 'GET',
       path: '/api/v2/orderbook',
-      query: { pairSymbol: pairSymbol.trim(), ...(limit !== undefined ? { limit } : {}) }
+      query: { pairSymbol: safePair, ...(limit !== undefined && limit !== null ? { limit: Number(limit) } : {}) }
     });
   }
 
@@ -413,9 +679,10 @@ export class BtcTurkGlobalClient {
         apiMessage: 'INVALID_REQUEST_ERROR'
       });
     }
+    const safePair = assertSafeSymbol(pairSymbol, 'pairSymbol');
     if (last !== undefined && last !== null) {
       const n = Number(last);
-      if (!Number.isInteger(n) || n < 1 || n > 50) {
+      if (!Number.isSafeInteger(n) || n < 1 || n > 50 || typeof last === 'boolean') {
         throw new BtcTurkApiError('last must be an integer between 1 and 50 (values outside 1..50 are rejected by the API).', {
           status: 400,
           source: 'local',
@@ -427,7 +694,7 @@ export class BtcTurkGlobalClient {
     return this.request({
       method: 'GET',
       path: '/api/v2/trades',
-      query: { pairSymbol: pairSymbol.trim(), ...(last !== undefined ? { last } : {}) }
+      query: { pairSymbol: safePair, ...(last !== undefined && last !== null ? { last: Number(last) } : {}) }
     });
   }
 
@@ -468,20 +735,25 @@ export class BtcTurkGlobalClient {
   // ---------------------------------------------------------------------------
 
   async getBalances({ symbol } = {}) {
+    const cleanSym = cleanParam(symbol);
+    const safeSymbol = cleanSym !== undefined ? assertSafeSymbol(cleanSym, 'symbol') : undefined;
     return this.request({
       method: 'GET',
       path: '/api/v1/users/balances',
-      query: symbol ? { symbol: symbol.trim() } : undefined,
+      query: safeSymbol ? { symbol: safeSymbol } : undefined,
       auth: true,
       requiredPermission: 'Total Funds'
     });
   }
 
   async getTradeTransactions(params = {}) {
-    const orderId = cleanParam(params.orderId);
+    const rawOrderId = cleanParam(params.orderId);
+    const orderId = rawOrderId !== undefined ? assertPositiveId(rawOrderId, 'orderId') : undefined;
     const type = cleanParam(params.type);
-    const symbol = cleanParam(params.symbol);
-    const pairSymbol = cleanParam(params.pairSymbol);
+    const rawSymbol = cleanParam(params.symbol);
+    const symbol = rawSymbol !== undefined ? validateSymbolList(rawSymbol, 'symbol') : undefined;
+    const rawPair = cleanParam(params.pairSymbol);
+    const pairSymbol = rawPair !== undefined ? assertSafeSymbol(rawPair, 'pairSymbol') : undefined;
     const startDate = cleanParam(params.startDate);
     const endDate = cleanParam(params.endDate);
 
@@ -518,7 +790,8 @@ export class BtcTurkGlobalClient {
 
   async getCryptoTransactions(params = {}) {
     const type = cleanParam(params.type);
-    const symbol = cleanParam(params.symbol);
+    const rawSymbol = cleanParam(params.symbol);
+    const symbol = rawSymbol !== undefined ? validateSymbolList(rawSymbol, 'symbol') : undefined;
     const startDate = cleanParam(params.startDate);
     const endDate = cleanParam(params.endDate);
 
@@ -540,8 +813,16 @@ export class BtcTurkGlobalClient {
   }
 
   async getTradeVolumes({ startDate, endDate, pairId } = {}) {
-    if (!startDate || !endDate) {
+    if (!startDate || !endDate || typeof startDate !== 'string' || typeof endDate !== 'string') {
       throw new BtcTurkApiError('startDate and endDate (ISO-8601) are required for GET /api/v1/volumes.', {
+        status: 400,
+        source: 'local',
+        code: 1038,
+        apiMessage: 'INVALID_REQUEST_ERROR'
+      });
+    }
+    if (CONTROL_CHAR_REGEX.test(startDate) || CONTROL_CHAR_REGEX.test(endDate) || startDate.length > 64 || endDate.length > 64) {
+      throw new BtcTurkApiError('startDate and endDate must be valid ISO-8601 date/time strings.', {
         status: 400,
         source: 'local',
         code: 1038,
@@ -582,10 +863,12 @@ export class BtcTurkGlobalClient {
         apiMessage: 'INVALID_REQUEST_ERROR'
       });
     }
+    const cleanPairId = cleanParam(pairId);
+    const safePairId = cleanPairId !== undefined ? assertPositiveId(cleanPairId, 'pairId') : undefined;
     return this.request({
       method: 'GET',
       path: '/api/v1/volumes',
-      query: { startDate, endDate, pairId },
+      query: { startDate: startDate.trim(), endDate: endDate.trim(), pairId: safePairId },
       auth: true,
       requiredPermission: 'Account',
       rawResponse: true
@@ -593,10 +876,12 @@ export class BtcTurkGlobalClient {
   }
 
   async getOpenOrders({ pairSymbol } = {}) {
+    const cleanPair = cleanParam(pairSymbol);
+    const safePair = cleanPair !== undefined ? assertSafeSymbol(cleanPair, 'pairSymbol') : undefined;
     return this.request({
       method: 'GET',
       path: '/api/v1/openOrders',
-      query: pairSymbol ? { pairSymbol: pairSymbol.trim() } : undefined,
+      query: safePair ? { pairSymbol: safePair } : undefined,
       auth: true,
       requiredPermission: 'Trade'
     });
@@ -611,9 +896,12 @@ export class BtcTurkGlobalClient {
         apiMessage: 'PAIR_SYMBOL_IS_NECESSARY'
       });
     }
+    const safePair = assertSafeSymbol(pairSymbol, 'pairSymbol');
+    const cleanOrderId = cleanParam(orderId);
+    const safeOrderId = cleanOrderId !== undefined ? assertPositiveId(cleanOrderId, 'orderId') : undefined;
     if (limit !== undefined && limit !== null) {
       const n = Number(limit);
-      if (!Number.isInteger(n) || n < 1 || n > 50) {
+      if (!Number.isSafeInteger(n) || n < 1 || n > 50 || typeof limit === 'boolean') {
         throw new BtcTurkApiError('limit must be an integer between 1 and 50.', {
           status: 400,
           source: 'local',
@@ -624,7 +912,7 @@ export class BtcTurkGlobalClient {
     }
     if (page !== undefined && page !== null) {
       const p = Number(page);
-      if (!Number.isInteger(p) || p < 0) {
+      if (!Number.isSafeInteger(p) || p < 0 || typeof page === 'boolean') {
         throw new BtcTurkApiError('page must be a zero-based non-negative integer.', {
           status: 400,
           source: 'local',
@@ -636,23 +924,26 @@ export class BtcTurkGlobalClient {
     return this.request({
       method: 'GET',
       path: '/api/v1/allOrders',
-      query: { pairSymbol: pairSymbol.trim(), orderId, startTime, endTime, page, limit },
+      query: { pairSymbol: safePair, orderId: safeOrderId, startTime, endTime, page, limit },
       auth: true,
       requiredPermission: 'Trade'
     });
   }
 
-  async getOrder({ orderId }) {
+  async getOrder({ orderId } = {}) {
     const id = assertPositiveId(orderId, 'orderId');
+    const seg = encodeSafePathSegment(id, 'orderId');
     return this.request({
       method: 'GET',
-      path: `/api/v1/order/${id}`,
+      path: `/api/v1/order/${seg}`,
       auth: true,
       requiredPermission: 'Trade'
     });
   }
 
-  async submitOrder({ quantity, price, newOrderClientId, orderMethod, orderType, pairSymbol }) {
+  async submitOrder({ quantity, price, newOrderClientId, orderMethod, orderType, pairSymbol } = {}) {
+    validateOrderInput({ quantity, price, newOrderClientId, orderMethod, orderType, pairSymbol }, null);
+    const safePair = assertSafeSymbol(pairSymbol, 'pairSymbol');
     const clientOrderId = (typeof newOrderClientId === 'string' && newOrderClientId.trim())
       ? newOrderClientId.trim()
       : randomUUID();
@@ -665,7 +956,7 @@ export class BtcTurkGlobalClient {
       newOrderClientId: clientOrderId,
       orderMethod: method,
       orderType: type,
-      pairSymbol: pairSymbol.trim()
+      pairSymbol: safePair
     };
 
     try {
@@ -690,19 +981,20 @@ export class BtcTurkGlobalClient {
     }
   }
 
-  async cancelOrder({ id }) {
+  async cancelOrder({ id } = {}) {
     const orderId = assertPositiveId(id, 'id');
+    const seg = encodeSafePathSegment(orderId, 'id');
     return this.request({
       method: 'DELETE',
-      path: `/api/v1/order/${orderId}`,
+      path: `/api/v1/order/${seg}`,
       auth: true,
       requiredPermission: 'Trade'
     });
   }
 
-  async cancelMultipleOrders({ ids }) {
-    if (!Array.isArray(ids) || ids.length === 0) {
-      throw new BtcTurkApiError('ids must be a non-empty array of order ids.', {
+  async cancelMultipleOrders({ ids } = {}) {
+    if (!Array.isArray(ids) || ids.length === 0 || ids.length > 500) {
+      throw new BtcTurkApiError('ids must be a non-empty array of order ids (max 500).', {
         status: 400,
         source: 'local',
         code: 1038,
@@ -721,7 +1013,7 @@ export class BtcTurkGlobalClient {
     });
   }
 
-  async listCryptoDepositAddresses({ currencyChannelId }) {
+  async listCryptoDepositAddresses({ currencyChannelId } = {}) {
     const channelId = assertPositiveId(currencyChannelId, 'currencyChannelId');
     return this.request({
       method: 'GET',
@@ -733,11 +1025,12 @@ export class BtcTurkGlobalClient {
     });
   }
 
-  async getCryptoDepositAddress({ id }) {
+  async getCryptoDepositAddress({ id } = {}) {
     const addrId = assertPositiveId(id, 'id');
+    const seg = encodeSafePathSegment(addrId, 'id');
     return this.request({
       method: 'GET',
-      path: `/api/v1/crypto-deposit-addresses/${addrId}`,
+      path: `/api/v1/crypto-deposit-addresses/${seg}`,
       auth: true,
       requiredPermission: 'Crypto Asset Withdrawal',
       rawResponse: true
@@ -745,23 +1038,43 @@ export class BtcTurkGlobalClient {
   }
 
   async listCryptoWithdrawalAddresses({ currencySymbol, cryptoChannelId, page, pageSize, orderBy, order } = {}) {
-    if (currencySymbol !== undefined && String(currencySymbol).length > 10) {
-      throw new BtcTurkApiError('currencySymbol max length is 10.', {
-        status: 400,
-        source: 'local',
-        code: 1038,
-        apiMessage: 'INVALID_REQUEST_ERROR'
-      });
+    let safeCurrencySymbol;
+    if (currencySymbol !== undefined && currencySymbol !== null && currencySymbol !== '') {
+      if (typeof currencySymbol !== 'string' || currencySymbol.trim().length > 10) {
+        throw new BtcTurkApiError('currencySymbol max length is 10.', {
+          status: 400,
+          source: 'local',
+          code: 1038,
+          apiMessage: 'INVALID_REQUEST_ERROR'
+        });
+      }
+      safeCurrencySymbol = assertSafeSymbol(currencySymbol, 'currencySymbol', 10);
     }
-    if (pageSize !== undefined && (Number(pageSize) < 1 || Number(pageSize) > 100)) {
-      throw new BtcTurkApiError('pageSize must be between 1 and 100.', {
-        status: 400,
-        source: 'local',
-        code: 1038,
-        apiMessage: 'INVALID_REQUEST_ERROR'
-      });
+    const cleanChannelId = cleanParam(cryptoChannelId);
+    const safeChannelId = cleanChannelId !== undefined ? assertPositiveId(cleanChannelId, 'cryptoChannelId') : undefined;
+    if (page !== undefined && page !== null) {
+      const p = Number(page);
+      if (!Number.isSafeInteger(p) || p < 1 || typeof page === 'boolean') {
+        throw new BtcTurkApiError('page must be an integer >= 1.', {
+          status: 400,
+          source: 'local',
+          code: 1038,
+          apiMessage: 'INVALID_REQUEST_ERROR'
+        });
+      }
     }
-    if (orderBy !== undefined && String(orderBy).toLowerCase() !== 'id') {
+    if (pageSize !== undefined && pageSize !== null) {
+      const ps = Number(pageSize);
+      if (!Number.isSafeInteger(ps) || ps < 1 || ps > 100 || typeof pageSize === 'boolean') {
+        throw new BtcTurkApiError('pageSize must be between 1 and 100.', {
+          status: 400,
+          source: 'local',
+          code: 1038,
+          apiMessage: 'INVALID_REQUEST_ERROR'
+        });
+      }
+    }
+    if (orderBy !== undefined && orderBy !== null && String(orderBy).toLowerCase() !== 'id') {
       throw new BtcTurkApiError('orderBy only accepts "Id".', {
         status: 400,
         source: 'local',
@@ -769,7 +1082,7 @@ export class BtcTurkGlobalClient {
         apiMessage: 'INVALID_REQUEST_ERROR'
       });
     }
-    if (order !== undefined && order !== 'Asc' && order !== 'Desc') {
+    if (order !== undefined && order !== null && order !== 'Asc' && order !== 'Desc') {
       throw new BtcTurkApiError('order must be "Asc" or "Desc".', {
         status: 400,
         source: 'local',
@@ -780,31 +1093,40 @@ export class BtcTurkGlobalClient {
     return this.request({
       method: 'GET',
       path: '/api/v1/crypto-withdrawal-addresses',
-      query: { currencySymbol, cryptoChannelId, page, pageSize, orderBy, order },
+      query: {
+        currencySymbol: safeCurrencySymbol,
+        cryptoChannelId: safeChannelId,
+        page,
+        pageSize,
+        orderBy,
+        order
+      },
       auth: true,
       requiredPermission: 'Crypto Asset Withdrawal',
       rawResponse: true
     });
   }
 
-  async getCryptoWithdrawalAddress({ id }) {
+  async getCryptoWithdrawalAddress({ id } = {}) {
     const addrId = assertPositiveId(id, 'id');
+    const seg = encodeSafePathSegment(addrId, 'id');
     return this.request({
       method: 'GET',
-      path: `/api/v1/crypto-withdrawal-addresses/${addrId}`,
+      path: `/api/v1/crypto-withdrawal-addresses/${seg}`,
       auth: true,
       requiredPermission: 'Crypto Asset Withdrawal',
       rawResponse: true
     });
   }
 
-  async createCryptoWithdrawal({ asset, amount, address, addressTag, uniqueTransactionId }) {
+  async createCryptoWithdrawal({ asset, amount, address, addressTag, uniqueTransactionId } = {}) {
     validateWithdrawalInput({ asset, amount, address, addressTag, uniqueTransactionId });
+    const safeAsset = assertSafeSymbol(asset, 'asset', 40);
     const txId = (typeof uniqueTransactionId === 'string' && uniqueTransactionId.trim())
       ? uniqueTransactionId.trim()
       : randomUUID();
     const body = {
-      asset: asset.trim(),
+      asset: safeAsset,
       amount: normalizeDecimalString(amount),
       address: address.trim(),
       ...(addressTag !== undefined && addressTag !== null && addressTag !== '' ? { addressTag } : {}),
@@ -832,7 +1154,7 @@ export class BtcTurkGlobalClient {
     }
   }
 
-  async listCryptoWithdrawals({ uniqueTransactionId }) {
+  async listCryptoWithdrawals({ uniqueTransactionId } = {}) {
     if (!uniqueTransactionId || typeof uniqueTransactionId !== 'string' || !uniqueTransactionId.trim()) {
       throw new BtcTurkApiError('uniqueTransactionId (GUID) is required for GET /api/v1/crypto-withdrawals.', {
         status: 400,
@@ -841,6 +1163,7 @@ export class BtcTurkGlobalClient {
         apiMessage: 'INVALID_REQUEST_ERROR'
       });
     }
+    encodeSafePathSegment(uniqueTransactionId, 'uniqueTransactionId');
     return this.request({
       method: 'GET',
       path: '/api/v1/crypto-withdrawals',
@@ -851,11 +1174,12 @@ export class BtcTurkGlobalClient {
     });
   }
 
-  async getCryptoWithdrawal({ id }) {
+  async getCryptoWithdrawal({ id } = {}) {
     const withdrawalId = assertPositiveId(id, 'id');
+    const seg = encodeSafePathSegment(withdrawalId, 'id');
     return this.request({
       method: 'GET',
-      path: `/api/v1/crypto-withdrawals/${withdrawalId}`,
+      path: `/api/v1/crypto-withdrawals/${seg}`,
       auth: true,
       requiredPermission: 'Crypto Asset Withdrawal',
       rawResponse: true

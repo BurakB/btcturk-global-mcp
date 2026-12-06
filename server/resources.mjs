@@ -68,6 +68,14 @@ Create keys at: https://global.btcturk.com/account/api-access
 | **Crypto Asset Withdrawal** | \`GET /api/v1/crypto-deposit-addresses*\`, \`GET /api/v1/crypto-withdrawal-addresses*\`, \`POST /api/v1/crypto-withdrawals\`, \`GET /api/v1/crypto-withdrawals*\` |
 `;
 
+function sanitizePromptArg(value, fallback, maxLength = 40) {
+  if (typeof value !== 'string') {
+    return fallback;
+  }
+  const cleaned = value.replace(/[\x00-\x1f\x7f-\x9f`]/g, '').trim().slice(0, maxLength);
+  return cleaned || fallback;
+}
+
 export function createResourcesAndPrompts() {
   const resources = [
     {
@@ -118,7 +126,8 @@ export function createResourcesAndPrompts() {
         { name: 'pairSymbol', description: 'Trading pair such as BTCUSDT', required: true }
       ],
       render: (args = {}) => {
-        const pair = args.pairSymbol || 'BTCUSDT';
+        const safeArgs = args && typeof args === 'object' ? args : {};
+        const pair = sanitizePromptArg(safeArgs.pairSymbol, 'BTCUSDT', 20);
         return {
           description: `Market overview for ${pair}`,
           messages: [
@@ -142,18 +151,25 @@ export function createResourcesAndPrompts() {
         { name: 'quantity', description: 'Base asset quantity string', required: true },
         { name: 'price', description: 'Limit price string', required: true }
       ],
-      render: (args = {}) => ({
-        description: 'Prepare and dry-run a BtcTurk Global limit order',
-        messages: [
-          {
-            role: 'user',
-            content: {
-              type: 'text',
-              text: `Validate a ${args.orderType || 'buy'} limit order on ${args.pairSymbol || 'BTCUSDT'} for quantity=${args.quantity || '0.001'} at price=${args.price || '85000'} using btcturk_validate_order and btcturk_get_balances. Present the exact notional total, rules check, and ask for explicit confirmation before calling btcturk_submit_order.`
+      render: (args = {}) => {
+        const safeArgs = args && typeof args === 'object' ? args : {};
+        const side = sanitizePromptArg(safeArgs.orderType, 'buy', 10);
+        const pair = sanitizePromptArg(safeArgs.pairSymbol, 'BTCUSDT', 20);
+        const qty = sanitizePromptArg(safeArgs.quantity, '0.001', 32);
+        const px = sanitizePromptArg(safeArgs.price, '85000', 32);
+        return {
+          description: 'Prepare and dry-run a BtcTurk Global limit order',
+          messages: [
+            {
+              role: 'user',
+              content: {
+                type: 'text',
+                text: `Validate a ${side} limit order on ${pair} for quantity=${qty} at price=${px} using btcturk_validate_order and btcturk_get_balances. Present the exact notional total, rules check, and ask for explicit confirmation before calling btcturk_submit_order.`
+              }
             }
-          }
-        ]
-      })
+          ]
+        };
+      }
     },
     {
       name: 'portfolio-summary',

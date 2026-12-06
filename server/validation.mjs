@@ -2,6 +2,321 @@ import { BtcTurkApiError } from './errors.mjs';
 
 const DECIMAL_REGEX = /^\d{1,12}(\.\d{1,16})?$/;
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const CONTROL_CHAR_REGEX = /[\x00-\x1f\x7f]/;
+const SAFE_SYMBOL_REGEX = /^[A-Za-z0-9_-]+$/;
+const FORBIDDEN_OBJECT_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+const MAX_DECIMAL_EXPONENT = 36;
+const MAX_DECIMAL_DIGITS = 36;
+const MAX_DECIMAL_INPUT_LENGTH = 64;
+
+/**
+ * Returns true if `value` is a plain object (`{}` or `Object.create(null)`).
+ * @param {unknown} value
+ * @returns {value is Record<string, unknown>}
+ */
+export function isPlainObject(value) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+}
+
+/**
+ * Rejects own properties that could trigger prototype pollution (`__proto__`, `constructor`, `prototype`).
+ * @param {unknown} value
+ * @param {string} [path='arguments']
+ */
+export function assertNoPrototypePollution(value, path = 'arguments') {
+  if (value === null || typeof value !== 'object') {
+    return;
+  }
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i += 1) {
+      assertNoPrototypePollution(value[i], `${path}[${i}]`);
+    }
+    return;
+  }
+  for (const key of Object.getOwnPropertyNames(value)) {
+    if (FORBIDDEN_OBJECT_KEYS.has(key)) {
+      throw new BtcTurkApiError(`Forbidden property "${key}" in ${path}.`, {
+        status: 400,
+        source: 'local',
+        code: 1000,
+        apiMessage: 'INVALID_MODEL'
+      });
+    }
+    assertNoPrototypePollution(value[key], `${path}.${key}`);
+  }
+}
+
+/**
+ * Validates and URL-encodes a single URL path segment or strict identifier,
+ * rejecting `/`, `\`, `.`, `..`, `%`, `?`, `#`, `&`, `=`, whitespace, and control chars
+ * so untrusted parameters can never traverse REST paths or inject query segments.
+ *
+ * @param {unknown} value
+ * @param {string} [fieldName='parameter']
+ * @returns {string}
+ */
+export function encodeSafePathSegment(value, fieldName = 'parameter') {
+  let raw;
+  if (typeof value === 'number') {
+    if (!Number.isSafeInteger(value) || value <= 0) {
+      throw new BtcTurkApiError(`${fieldName} must be a valid safe identifier.`, {
+        status: 400,
+        source: 'local',
+        code: 1038,
+        apiMessage: 'INVALID_REQUEST_ERROR'
+      });
+    }
+    raw = String(value);
+  } else if (typeof value === 'string') {
+    if (CONTROL_CHAR_REGEX.test(value)) {
+      throw new BtcTurkApiError(`${fieldName} contains invalid control characters.`, {
+        status: 400,
+        source: 'local',
+        code: 1038,
+        apiMessage: 'INVALID_REQUEST_ERROR'
+      });
+    }
+    raw = value.trim();
+  } else {
+    throw new BtcTurkApiError(`${fieldName} must be a non-empty string or integer.`, {
+      status: 400,
+      source: 'local',
+      code: 1038,
+      apiMessage: 'INVALID_REQUEST_ERROR'
+    });
+  }
+
+  if (
+    !raw ||
+    raw.length > 128 ||
+    raw === '.' ||
+    raw.includes('..') ||
+    raw.includes('/') ||
+    raw.includes('\\') ||
+    raw.includes('%') ||
+    raw.includes('?') ||
+    raw.includes('#') ||
+    raw.includes('&') ||
+    raw.includes('=') ||
+    /\s/.test(raw)
+  ) {
+    throw new BtcTurkApiError(`${fieldName} contains disallowed path or URL characters.`, {
+      status: 400,
+      source: 'local',
+      code: 1038,
+      apiMessage: 'INVALID_REQUEST_ERROR'
+    });
+  }
+
+  return encodeURIComponent(raw);
+}
+
+/**
+ * Validates a pair symbol, currency symbol, or channel symbol (`[A-Za-z0-9_-]`),
+ * rejecting path traversal, percent-encoding, control characters, and whitespace.
+ *
+ * @param {unknown} value
+ * @param {string} [fieldName='symbol']
+ * @param {number} [maxLength=20]
+ * @returns {string}
+ */
+export function assertSafeSymbol(value, fieldName = 'symbol', maxLength = 20) {
+  if (typeof value !== 'string' || CONTROL_CHAR_REGEX.test(value)) {
+    throw new BtcTurkApiError(`${fieldName} must be a valid symbol string.`, {
+      status: 400,
+      source: 'local',
+      code: 1038,
+      apiMessage: 'INVALID_REQUEST_ERROR'
+    });
+  }
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > maxLength || !SAFE_SYMBOL_REGEX.test(trimmed)) {
+    throw new BtcTurkApiError(`${fieldName} must contain only alphanumeric, underscore, or hyphen characters (max ${maxLength}).`, {
+      status: 400,
+      source: 'local',
+      code: 1038,
+      apiMessage: 'INVALID_REQUEST_ERROR'
+    });
+  }
+  return trimmed;
+}
+
+function throwSchemaError(toolName, path, reason) {
+  throw new BtcTurkApiError(`Invalid arguments for ${toolName} at "${path}": ${reason}`, {
+    status: 400,
+    source: 'local',
+    code: 1000,
+    apiMessage: 'INVALID_MODEL'
+  });
+}
+
+function validateSchemaNode(schema, value, path, toolName) {
+  if (!schema || typeof schema !== 'object') {
+    return;
+  }
+
+  if (isPlainObject(value)) {
+    for (const key of Object.getOwnPropertyNames(value)) {
+      if (FORBIDDEN_OBJECT_KEYS.has(key)) {
+        throwSchemaError(toolName, path, `forbidden property "${key}"`);
+      }
+    }
+  }
+
+  switch (schema.type) {
+    case 'object': {
+      if (!isPlainObject(value)) {
+        throwSchemaError(toolName, path, 'expected a JSON object');
+      }
+      const properties = schema.properties ?? {};
+      if (Array.isArray(schema.required)) {
+        for (const reqKey of schema.required) {
+          if (!Object.prototype.hasOwnProperty.call(value, reqKey) || value[reqKey] === undefined) {
+            throwSchemaError(toolName, `${path}.${reqKey}`, 'missing required property');
+          }
+        }
+      }
+      const ownKeys = Object.keys(value);
+      if (schema.additionalProperties === false) {
+        for (const key of ownKeys) {
+          if (!Object.prototype.hasOwnProperty.call(properties, key)) {
+            throwSchemaError(toolName, `${path}.${key}`, 'unexpected property is not allowed');
+          }
+        }
+      }
+      for (const key of ownKeys) {
+        const propVal = value[key];
+        if (propVal === undefined) {
+          continue;
+        }
+        const propSchema = Object.prototype.hasOwnProperty.call(properties, key) ? properties[key] : null;
+        if (propSchema) {
+          validateSchemaNode(propSchema, propVal, `${path}.${key}`, toolName);
+        }
+      }
+      break;
+    }
+
+    case 'string': {
+      if (typeof value !== 'string') {
+        throwSchemaError(toolName, path, 'expected a string');
+      }
+      if (value.includes('\x00')) {
+        throwSchemaError(toolName, path, 'NUL control characters are not allowed');
+      }
+      if (typeof schema.minLength === 'number' && value.length < schema.minLength) {
+        throwSchemaError(toolName, path, `string length must be >= ${schema.minLength}`);
+      }
+      if (typeof schema.maxLength === 'number' && value.length > schema.maxLength) {
+        throwSchemaError(toolName, path, `string length must be <= ${schema.maxLength}`);
+      }
+      if (Array.isArray(schema.enum) && !schema.enum.includes(value)) {
+        throwSchemaError(toolName, path, `must be one of [${schema.enum.join(', ')}]`);
+      }
+      break;
+    }
+
+    case 'boolean': {
+      if (typeof value !== 'boolean') {
+        throwSchemaError(toolName, path, 'expected a boolean');
+      }
+      break;
+    }
+
+    case 'integer': {
+      if (typeof value !== 'number' || !Number.isInteger(value) || !Number.isSafeInteger(value)) {
+        throwSchemaError(toolName, path, 'expected a safe integer');
+      }
+      if (typeof schema.minimum === 'number' && value < schema.minimum) {
+        throwSchemaError(toolName, path, `must be >= ${schema.minimum}`);
+      }
+      if (typeof schema.maximum === 'number' && value > schema.maximum) {
+        throwSchemaError(toolName, path, `must be <= ${schema.maximum}`);
+      }
+      if (Array.isArray(schema.enum) && !schema.enum.includes(value)) {
+        throwSchemaError(toolName, path, `must be one of [${schema.enum.join(', ')}]`);
+      }
+      break;
+    }
+
+    case 'number': {
+      if (typeof value !== 'number' || !Number.isFinite(value)) {
+        throwSchemaError(toolName, path, 'expected a finite number');
+      }
+      if (typeof schema.minimum === 'number' && value < schema.minimum) {
+        throwSchemaError(toolName, path, `must be >= ${schema.minimum}`);
+      }
+      if (typeof schema.maximum === 'number' && value > schema.maximum) {
+        throwSchemaError(toolName, path, `must be <= ${schema.maximum}`);
+      }
+      if (Array.isArray(schema.enum) && !schema.enum.includes(value)) {
+        throwSchemaError(toolName, path, `must be one of [${schema.enum.join(', ')}]`);
+      }
+      break;
+    }
+
+    case 'array': {
+      if (!Array.isArray(value)) {
+        throwSchemaError(toolName, path, 'expected an array');
+      }
+      if (typeof schema.minItems === 'number' && value.length < schema.minItems) {
+        throwSchemaError(toolName, path, `array length must be >= ${schema.minItems}`);
+      }
+      if (typeof schema.maxItems === 'number' && value.length > schema.maxItems) {
+        throwSchemaError(toolName, path, `array length must be <= ${schema.maxItems}`);
+      }
+      if (schema.items) {
+        for (let i = 0; i < value.length; i += 1) {
+          if (value[i] === undefined) {
+            throwSchemaError(toolName, `${path}[${i}]`, 'array element cannot be undefined');
+          }
+          validateSchemaNode(schema.items, value[i], `${path}[${i}]`, toolName);
+        }
+      }
+      break;
+    }
+
+    default:
+      break;
+  }
+}
+
+/**
+ * Validates runtime tool `args` strictly against an MCP tool JSON Schema before invoking its handler.
+ * @param {Record<string, any>} inputSchema
+ * @param {unknown} args
+ * @param {string} [toolName='tool']
+ * @returns {Record<string, any>}
+ */
+export function validateToolArguments(inputSchema, args, toolName = 'tool') {
+  const effectiveArgs = args === undefined ? {} : args;
+  if (!isPlainObject(effectiveArgs)) {
+    throwSchemaError(toolName, 'arguments', 'tool arguments must be a plain JSON object');
+  }
+  validateSchemaNode(inputSchema, effectiveArgs, 'arguments', toolName);
+  return effectiveArgs;
+}
+
+function trimTrailingZeros(str) {
+  let end = str.length;
+  while (end > 0 && str.charCodeAt(end - 1) === 48) {
+    end -= 1;
+  }
+  return end === str.length ? str : str.slice(0, end);
+}
+
+function trimLeadingZerosKeepOne(str) {
+  let start = 0;
+  const last = str.length - 1;
+  while (start < last && str.charCodeAt(start) === 48) {
+    start += 1;
+  }
+  return start === 0 ? str : str.slice(start);
+}
 
 /**
  * Normalizes a non-negative decimal string by trimming whitespace, stripping
@@ -12,12 +327,12 @@ const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-
  */
 export function normalizeDecimalString(value) {
   const trimmed = String(value).trim();
-  if (!/^\d+(\.\d+)?$/.test(trimmed)) {
+  if (trimmed.length > MAX_DECIMAL_INPUT_LENGTH || !/^\d+(\.\d+)?$/.test(trimmed)) {
     return trimmed;
   }
   const [rawInt, rawFrac = ''] = trimmed.split('.');
-  const intPart = rawInt.replace(/^0+(?=\d)/, '') || '0';
-  const fracPart = rawFrac.replace(/0+$/, '');
+  const intPart = trimLeadingZerosKeepOne(rawInt) || '0';
+  const fracPart = trimTrailingZeros(rawFrac);
   return fracPart ? `${intPart}.${fracPart}` : intPart;
 }
 
@@ -28,7 +343,7 @@ export function normalizeDecimalString(value) {
  * @returns {boolean}
  */
 export function isValidPositiveDecimalString(value) {
-  if (typeof value !== 'string') {
+  if (typeof value !== 'string' || CONTROL_CHAR_REGEX.test(value)) {
     return false;
   }
   const trimmed = value.trim();
@@ -52,6 +367,7 @@ export function countDecimalPlaces(value) {
  * Converts a non-negative decimal string or finite number (including scientific
  * notation such as `3.22e-7` from live exchange metadata) into a normalized
  * plain decimal string without floating-point rounding loss.
+ * Bounds input size and exponent magnitude to prevent BigInt/repeat DoS.
  * @param {string | number} value
  * @returns {string}
  */
@@ -63,20 +379,29 @@ export function toPlainDecimalString(value) {
     value = Object.is(value, -0) ? '0' : String(value);
   }
   if (typeof value !== 'string') {
-    throw new BtcTurkApiError(`Invalid decimal value: ${value}`, { status: 400, source: 'local' });
+    throw new BtcTurkApiError('Invalid decimal value: expected string or number.', { status: 400, source: 'local' });
   }
   const trimmed = value.trim();
+  if (!trimmed || trimmed.length > MAX_DECIMAL_INPUT_LENGTH) {
+    throw new BtcTurkApiError('Invalid decimal value: exceeds maximum allowed length.', { status: 400, source: 'local' });
+  }
   const match = trimmed.match(/^(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/);
   if (!match) {
-    throw new BtcTurkApiError(`Invalid decimal value: ${value}`, { status: 400, source: 'local' });
+    throw new BtcTurkApiError('Invalid decimal value.', { status: 400, source: 'local' });
   }
   const [, rawInt, rawFrac = '', rawExp] = match;
+  if (rawInt.length + rawFrac.length > MAX_DECIMAL_DIGITS) {
+    throw new BtcTurkApiError('Invalid decimal value: exceeds maximum significant digits.', { status: 400, source: 'local' });
+  }
   if (rawExp === undefined) {
-    const intPart = rawInt.replace(/^0+(?=\d)/, '') || '0';
-    const fracPart = rawFrac.replace(/0+$/, '');
+    const intPart = trimLeadingZerosKeepOne(rawInt) || '0';
+    const fracPart = trimTrailingZeros(rawFrac);
     return fracPart ? `${intPart}.${fracPart}` : intPart;
   }
   const exp = Number(rawExp);
+  if (!Number.isSafeInteger(exp) || Math.abs(exp) > MAX_DECIMAL_EXPONENT) {
+    throw new BtcTurkApiError('Invalid decimal value: exponent out of supported range.', { status: 400, source: 'local' });
+  }
   const digits = `${rawInt}${rawFrac}`;
   if (!/[1-9]/.test(digits)) {
     return '0';
@@ -91,8 +416,8 @@ export function toPlainDecimalString(value) {
     plain = `${digits.slice(0, decPos)}.${digits.slice(decPos)}`;
   }
   const [pInt, pFrac = ''] = plain.split('.');
-  const normInt = pInt.replace(/^0+(?=\d)/, '') || '0';
-  const normFrac = pFrac.replace(/0+$/, '');
+  const normInt = trimLeadingZerosKeepOne(pInt) || '0';
+  const normFrac = trimTrailingZeros(pFrac);
   return normFrac ? `${normInt}.${normFrac}` : normInt;
 }
 
@@ -104,6 +429,9 @@ export function toPlainDecimalString(value) {
  * @returns {bigint}
  */
 export function parseDecimalToBigInt(value, scale = 16) {
+  if (!Number.isSafeInteger(scale) || scale < 0 || scale > MAX_DECIMAL_EXPONENT * 2) {
+    throw new BtcTurkApiError(`Invalid decimal scale: ${scale}`, { status: 400, source: 'local' });
+  }
   const str = toPlainDecimalString(value);
   const [intPart, fracPart = ''] = str.split('.');
   const paddedFrac = (fracPart + '0'.repeat(scale)).slice(0, scale);
@@ -118,13 +446,22 @@ export function parseDecimalToBigInt(value, scale = 16) {
  * @returns {string}
  */
 export function formatScaledBigInt(value, scale, maxDecimals = scale) {
+  if (typeof value !== 'bigint' || value < 0n) {
+    throw new BtcTurkApiError('Invalid scaled BigInt value.', { status: 400, source: 'local' });
+  }
+  if (!Number.isSafeInteger(scale) || scale < 0 || scale > MAX_DECIMAL_EXPONENT * 4) {
+    throw new BtcTurkApiError(`Invalid formatting scale: ${scale}`, { status: 400, source: 'local' });
+  }
+  if (scale === 0) {
+    return value.toString();
+  }
   const raw = value.toString().padStart(scale + 1, '0');
   const intPart = raw.slice(0, -scale) || '0';
   let fracPart = raw.slice(-scale);
   if (maxDecimals < scale) {
-    fracPart = fracPart.slice(0, maxDecimals);
+    fracPart = fracPart.slice(0, Math.max(0, maxDecimals));
   }
-  fracPart = fracPart.replace(/0+$/, '');
+  fracPart = trimTrailingZeros(fracPart);
   return fracPart ? `${intPart}.${fracPart}` : intPart;
 }
 
@@ -193,8 +530,18 @@ export function normalizePairSymbol(pairSymbol) {
 export function validateOrderInput(input, symbolInfo = null) {
   const warnings = [];
 
-  if (!input || typeof input !== 'object') {
-    throw new BtcTurkApiError('Order payload must be an object.', { status: 400, source: 'local' });
+  if (!isPlainObject(input)) {
+    throw new BtcTurkApiError('Order payload must be a plain object.', { status: 400, source: 'local', code: 1000 });
+  }
+  assertNoPrototypePollution(input, 'order');
+
+  if (typeof input.pairSymbol === 'string' && CONTROL_CHAR_REGEX.test(input.pairSymbol)) {
+    throw new BtcTurkApiError('pairSymbol contains invalid control characters.', {
+      status: 400,
+      source: 'local',
+      code: 1038,
+      apiMessage: 'INVALID_REQUEST_ERROR'
+    });
   }
 
   const pairSymbol = typeof input.pairSymbol === 'string' ? input.pairSymbol.trim() : '';
@@ -209,6 +556,7 @@ export function validateOrderInput(input, symbolInfo = null) {
   if (pairSymbol.length > 20) {
     throw new BtcTurkApiError('pairSymbol must be at most 20 characters.', { status: 400, source: 'local' });
   }
+  assertSafeSymbol(pairSymbol, 'pairSymbol', 20);
 
   const orderType = typeof input.orderType === 'string' ? input.orderType.trim().toLowerCase() : '';
   if (orderType !== 'buy' && orderType !== 'sell') {
@@ -258,8 +606,15 @@ export function validateOrderInput(input, symbolInfo = null) {
   }
 
   if (input.newOrderClientId !== undefined && input.newOrderClientId !== null) {
-    if (typeof input.newOrderClientId !== 'string' || input.newOrderClientId.length > 50) {
-      throw new BtcTurkApiError('newOrderClientId must be a string of at most 50 characters.', {
+    if (
+      typeof input.newOrderClientId !== 'string' ||
+      input.newOrderClientId.length > 50 ||
+      CONTROL_CHAR_REGEX.test(input.newOrderClientId) ||
+      input.newOrderClientId.includes('..') ||
+      input.newOrderClientId.includes('/') ||
+      input.newOrderClientId.includes('\\')
+    ) {
+      throw new BtcTurkApiError('newOrderClientId must be a safe string of at most 50 characters.', {
         status: 400,
         source: 'local',
         code: 1000,
@@ -402,23 +757,36 @@ export function estimateMarketOrderFill({
   numeratorScale = 8,
   denominatorScale = 8
 }) {
+  if (!isValidPositiveDecimalString(quantity)) {
+    throw new BtcTurkApiError('quantity must be a positive decimal string for market order fill estimation.', {
+      status: 400,
+      source: 'local',
+      code: 1000
+    });
+  }
   const S = 16;
   const UNIT = 10n ** BigInt(S);
   const type = String(orderType).trim().toLowerCase();
   const cleanQty = normalizeDecimalString(quantity);
-  const rawLevels = type === 'buy' ? (orderbook?.asks ?? []) : (orderbook?.bids ?? []);
+  const rawSide = type === 'buy' ? orderbook?.asks : orderbook?.bids;
+  const rawLevels = Array.isArray(rawSide) ? rawSide.slice(0, 500) : [];
 
-  const parsedLevels = rawLevels
-    .filter((lvl) => Array.isArray(lvl) && lvl.length >= 2)
-    .map(([p, a]) => ({
-      priceStr: String(p).trim(),
-      price: parseDecimalToBigInt(String(p), S),
-      amount: parseDecimalToBigInt(String(a), S)
-    }))
-    .filter((l) => l.price > 0n && l.amount > 0n)
-    .sort((a, b) => (type === 'buy'
-      ? (a.price < b.price ? -1 : a.price > b.price ? 1 : 0)
-      : (a.price > b.price ? -1 : a.price < b.price ? 1 : 0)));
+  const parsedLevels = [];
+  for (const lvl of rawLevels) {
+    if (!Array.isArray(lvl) || lvl.length < 2) continue;
+    try {
+      const price = parseDecimalToBigInt(String(lvl[0]), S);
+      const amount = parseDecimalToBigInt(String(lvl[1]), S);
+      if (price > 0n && amount > 0n) {
+        parsedLevels.push({ priceStr: String(lvl[0]).trim(), price, amount });
+      }
+    } catch {
+      // Skip malformed orderbook level rather than crashing estimation.
+    }
+  }
+  parsedLevels.sort((a, b) => (type === 'buy'
+    ? (a.price < b.price ? -1 : a.price > b.price ? 1 : 0)
+    : (a.price > b.price ? -1 : a.price < b.price ? 1 : 0)));
 
   if (parsedLevels.length === 0) {
     return {
@@ -516,13 +884,16 @@ export function estimateMarketOrderFill({
  * }} input
  */
 export function validateWithdrawalInput(input) {
-  if (!input || typeof input !== 'object') {
-    throw new BtcTurkApiError('Withdrawal payload must be an object.', { status: 400, source: 'local' });
+  if (!isPlainObject(input)) {
+    throw new BtcTurkApiError('Withdrawal payload must be a plain object.', { status: 400, source: 'local', code: 1000 });
   }
-  if (typeof input.asset !== 'string' || !input.asset.trim()) {
-    throw new BtcTurkApiError('asset (channelSymbol from currency-channels, case-sensitive) is required.', {
+  assertNoPrototypePollution(input, 'withdrawal');
+
+  if (typeof input.asset !== 'string' || !input.asset.trim() || CONTROL_CHAR_REGEX.test(input.asset) || !/^[A-Za-z0-9_-]{1,40}$/.test(input.asset.trim())) {
+    throw new BtcTurkApiError('asset (channelSymbol from currency-channels, case-sensitive) is required and must be a valid channel symbol.', {
       status: 400,
       source: 'local',
+      code: 1038,
       fieldErrors: [{ field: 'Asset', message: 'INVALID_ASSET' }]
     });
   }
@@ -541,7 +912,23 @@ export function validateWithdrawalInput(input) {
       fieldErrors: [{ field: 'Address', message: 'ADDRESS_REQUIRED' }]
     });
   }
+  if (CONTROL_CHAR_REGEX.test(input.address)) {
+    throw new BtcTurkApiError('address contains invalid control characters.', {
+      status: 400,
+      source: 'local',
+      code: 1038,
+      fieldErrors: [{ field: 'Address', message: 'INVALID_ADDRESS' }]
+    });
+  }
   const addr = input.address.trim();
+  if (/\s/.test(addr)) {
+    throw new BtcTurkApiError('address must not contain whitespace.', {
+      status: 400,
+      source: 'local',
+      code: 1038,
+      fieldErrors: [{ field: 'Address', message: 'INVALID_ADDRESS' }]
+    });
+  }
   if (addr.length < 10) {
     throw new BtcTurkApiError('address must be at least 10 characters.', {
       status: 400,
@@ -557,8 +944,8 @@ export function validateWithdrawalInput(input) {
     });
   }
   if (input.addressTag !== undefined && input.addressTag !== null) {
-    if (typeof input.addressTag !== 'string' || input.addressTag.length > 200) {
-      throw new BtcTurkApiError('addressTag must be at most 200 characters.', {
+    if (typeof input.addressTag !== 'string' || input.addressTag.length > 200 || CONTROL_CHAR_REGEX.test(input.addressTag)) {
+      throw new BtcTurkApiError('addressTag must be a valid string of at most 200 characters without control characters.', {
         status: 400,
         source: 'local',
         fieldErrors: [{ field: 'AddressTag', message: 'MAX_LENGTH_200' }]
@@ -566,7 +953,11 @@ export function validateWithdrawalInput(input) {
     }
   }
   if (input.uniqueTransactionId !== undefined && input.uniqueTransactionId !== null && input.uniqueTransactionId !== '') {
-    if (typeof input.uniqueTransactionId !== 'string' || !UUID_REGEX.test(input.uniqueTransactionId.trim())) {
+    if (
+      typeof input.uniqueTransactionId !== 'string' ||
+      CONTROL_CHAR_REGEX.test(input.uniqueTransactionId) ||
+      !UUID_REGEX.test(input.uniqueTransactionId.trim())
+    ) {
       throw new BtcTurkApiError('uniqueTransactionId must be a valid GUID/UUID.', {
         status: 400,
         source: 'local',

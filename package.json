@@ -1,6 +1,6 @@
 {
   "name": "btcturk-global-mcp",
-  "version": "0.9.11",
+  "version": "0.9.2",
   "description": "Unofficial community universal cross-platform AI agent plugin and zero-dependency MCP server for trading and market data on the BtcTurk Global API.",
   "author": {
     "name": "BurakB",

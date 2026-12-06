@@ -1,14 +1,22 @@
 #!/usr/bin/env node
+import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline/promises';
-import { fileURLToPath } from 'node:url';
-import { getDefaultCredentialsPath, maskApiKey, parseMaxOrderNotional, saveCredentials } from '../server/config.mjs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import {
+  cleanEnvValue,
+  getDefaultCredentialsPath,
+  maskApiKey,
+  parseMaxOrderNotional,
+  saveCredentials
+} from '../server/config.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, '..');
 const SERVER_ENTRY = path.join(REPO_ROOT, 'server', 'index.mjs');
+const MAX_SECRET_STDIN_BYTES = 8192;
 
 const SUPPORTED_TARGETS = [
   'claude-desktop',
@@ -24,7 +32,27 @@ const SUPPORTED_TARGETS = [
   'print-config'
 ];
 
-function parseArgs(argv) {
+/**
+ * Quotes a CLI token for safe copy-paste into POSIX shells when it contains spaces or metacharacters.
+ * @param {string} value
+ * @returns {string}
+ */
+export function shellQuote(value) {
+  const str = String(value ?? '');
+  if (str.length > 0 && /^[A-Za-z0-9_./:@=-]+$/.test(str)) {
+    return str;
+  }
+  return `'${str.replace(/'/g, "'\\''")}'`;
+}
+
+function parseBoolFlag(raw, defaultValue) {
+  const lower = String(raw ?? '').trim().toLowerCase();
+  if (lower === 'true' || lower === '1' || lower === 'yes') return true;
+  if (lower === 'false' || lower === '0' || lower === 'no') return false;
+  return defaultValue;
+}
+
+export function parseArgs(argv) {
   const opts = {
     target: 'print-config',
     dryRun: false,
@@ -36,6 +64,8 @@ function parseArgs(argv) {
     credentialsFile: '',
     apiKey: '',
     apiSecret: '',
+    apiSecretStdin: false,
+    usedDeprecatedApiSecretArg: false,
     allowTrading: undefined,
     allowWithdrawals: undefined,
     maxOrderNotional: ''
@@ -48,16 +78,36 @@ function parseArgs(argv) {
     else if (arg === '--configure') opts.configure = true;
     else if (arg === '--write-claude-json') opts.writeClaudeJson = true;
     else if (arg === '--no-keychain') opts.useKeychain = false;
+    else if (arg === '--api-secret-stdin') opts.apiSecretStdin = true;
     else if (arg === '--target' && argv[i + 1]) opts.target = argv[++i];
     else if (arg.startsWith('--target=')) opts.target = arg.slice('--target='.length);
     else if (arg === '--home-dir' && argv[i + 1]) opts.homeDir = path.resolve(argv[++i]);
+    else if (arg.startsWith('--home-dir=')) opts.homeDir = path.resolve(arg.slice('--home-dir='.length));
     else if (arg === '--config-dir' && argv[i + 1]) opts.homeDir = path.resolve(argv[++i]);
+    else if (arg.startsWith('--config-dir=')) opts.homeDir = path.resolve(arg.slice('--config-dir='.length));
     else if (arg === '--credentials-file' && argv[i + 1]) opts.credentialsFile = path.resolve(argv[++i]);
+    else if (arg.startsWith('--credentials-file=')) opts.credentialsFile = path.resolve(arg.slice('--credentials-file='.length));
     else if (arg === '--api-key' && argv[i + 1]) opts.apiKey = argv[++i];
-    else if (arg === '--api-secret' && argv[i + 1]) opts.apiSecret = argv[++i];
-    else if (arg === '--allow-trading' && argv[i + 1]) opts.allowTrading = argv[++i] !== 'false' && argv[i] !== '0';
-    else if (arg === '--allow-withdrawals' && argv[i + 1]) opts.allowWithdrawals = argv[++i] === 'true' || argv[i] === '1';
-    else if (arg === '--max-order-notional' && argv[i + 1]) opts.maxOrderNotional = argv[++i];
+    else if (arg.startsWith('--api-key=')) opts.apiKey = arg.slice('--api-key='.length);
+    else if (arg === '--api-secret' && argv[i + 1]) {
+      opts.apiSecret = argv[++i];
+      opts.usedDeprecatedApiSecretArg = true;
+    } else if (arg.startsWith('--api-secret=')) {
+      opts.apiSecret = arg.slice('--api-secret='.length);
+      opts.usedDeprecatedApiSecretArg = true;
+    } else if (arg === '--allow-trading' && argv[i + 1]) {
+      opts.allowTrading = parseBoolFlag(argv[++i], false);
+    } else if (arg.startsWith('--allow-trading=')) {
+      opts.allowTrading = parseBoolFlag(arg.slice('--allow-trading='.length), false);
+    } else if (arg === '--allow-withdrawals' && argv[i + 1]) {
+      opts.allowWithdrawals = parseBoolFlag(argv[++i], false);
+    } else if (arg.startsWith('--allow-withdrawals=')) {
+      opts.allowWithdrawals = parseBoolFlag(arg.slice('--allow-withdrawals='.length), false);
+    } else if (arg === '--max-order-notional' && argv[i + 1]) {
+      opts.maxOrderNotional = argv[++i];
+    } else if (arg.startsWith('--max-order-notional=')) {
+      opts.maxOrderNotional = arg.slice('--max-order-notional='.length);
+    }
   }
   return opts;
 }
@@ -201,15 +251,67 @@ export function stripJsonComments(text) {
   return cleaned;
 }
 
-function atomicWriteWithBackup(filePath, content) {
+function assertNotSymlink(targetPath) {
+  try {
+    const st = fs.lstatSync(targetPath);
+    if (st.isSymbolicLink()) {
+      throw new Error(`Refusing to read or overwrite symbolic link: ${targetPath}`);
+    }
+    return st;
+  } catch (err) {
+    if (err?.code === 'ENOENT') {
+      return null;
+    }
+    throw err;
+  }
+}
+
+export function atomicWriteWithBackup(filePath, content, defaultMode = 0o600) {
+  const existingStat = assertNotSymlink(filePath);
+  if (existingStat && !existingStat.isFile()) {
+    throw new Error(`Refusing to overwrite non-regular file: ${filePath}`);
+  }
+  const targetMode = existingStat ? (existingStat.mode & 0o777) || defaultMode : defaultMode;
+
   const dir = path.dirname(filePath);
   fs.mkdirSync(dir, { recursive: true });
-  if (fs.existsSync(filePath)) {
-    fs.copyFileSync(filePath, `${filePath}.bak`);
+
+  if (existingStat) {
+    const bakPath = `${filePath}.bak`;
+    const bakStat = assertNotSymlink(bakPath);
+    if (bakStat && !bakStat.isFile()) {
+      throw new Error(`Refusing to overwrite non-regular backup file: ${bakPath}`);
+    }
+    const bakTmpPath = path.join(
+      dir,
+      `.${path.basename(bakPath)}.tmp-${process.pid}-${randomBytes(8).toString('hex')}`
+    );
+    try {
+      const existingData = fs.readFileSync(filePath);
+      fs.writeFileSync(bakTmpPath, existingData, { mode: targetMode, flag: 'wx' });
+      try {
+        fs.chmodSync(bakTmpPath, targetMode);
+      } catch {}
+      assertNotSymlink(bakPath);
+      fs.renameSync(bakTmpPath, bakPath);
+    } catch (err) {
+      try {
+        if (fs.existsSync(bakTmpPath)) fs.unlinkSync(bakTmpPath);
+      } catch {}
+      throw err;
+    }
   }
-  const tmpPath = path.join(dir, `.${path.basename(filePath)}.tmp-${process.pid}-${Date.now()}`);
+
+  const tmpPath = path.join(
+    dir,
+    `.${path.basename(filePath)}.tmp-${process.pid}-${randomBytes(8).toString('hex')}`
+  );
   try {
-    fs.writeFileSync(tmpPath, content, 'utf8');
+    fs.writeFileSync(tmpPath, content, { encoding: 'utf8', mode: targetMode, flag: 'wx' });
+    try {
+      fs.chmodSync(tmpPath, targetMode);
+    } catch {}
+    assertNotSymlink(filePath);
     fs.renameSync(tmpPath, filePath);
   } catch (err) {
     try {
@@ -220,9 +322,10 @@ function atomicWriteWithBackup(filePath, content) {
 }
 
 function mergeJsonFile(filePath, mutator, dryRun) {
+  const existingStat = assertNotSymlink(filePath);
   let existing = {};
   try {
-    if (fs.existsSync(filePath)) {
+    if (existingStat) {
       const raw = stripJsonComments(fs.readFileSync(filePath, 'utf8')).trim();
       if (raw) {
         existing = JSON.parse(raw);
@@ -249,9 +352,10 @@ function isBtcTurkTomlSection(headerBody) {
 }
 
 function upsertCodexToml(filePath, entry, dryRun) {
+  const existingStat = assertNotSymlink(filePath);
   let raw = '';
   try {
-    raw = fs.existsSync(filePath) ? fs.readFileSync(filePath, 'utf8') : '';
+    raw = existingStat ? fs.readFileSync(filePath, 'utf8') : '';
   } catch (err) {
     if (!dryRun) {
       throw err;
@@ -313,13 +417,18 @@ function upsertCodexToml(filePath, entry, dryRun) {
 }
 
 function copyDirRecursive(src, dest) {
+  assertNotSymlink(dest);
   fs.mkdirSync(dest, { recursive: true });
   for (const entry of fs.readdirSync(src, { withFileTypes: true })) {
+    if (entry.isSymbolicLink()) {
+      continue;
+    }
     const srcPath = path.join(src, entry.name);
     const destPath = path.join(dest, entry.name);
+    assertNotSymlink(destPath);
     if (entry.isDirectory()) {
       copyDirRecursive(srcPath, destPath);
-    } else {
+    } else if (entry.isFile()) {
       fs.copyFileSync(srcPath, destPath);
     }
   }
@@ -330,11 +439,14 @@ function installAntigravityPlugin(pluginDir, credentialsFile, dryRun) {
   const entry = buildStdioServerEntry(credentialsFile, localServerEntry);
   const mcpConfig = `${JSON.stringify({ mcpServers: { 'btcturk-global': entry } }, null, 2)}\n`;
   if (!dryRun) {
+    assertNotSymlink(pluginDir);
     fs.mkdirSync(pluginDir, { recursive: true });
     for (const fileName of ['plugin.json', 'package.json', 'README.md']) {
       const src = path.join(REPO_ROOT, fileName);
+      const dest = path.join(pluginDir, fileName);
       if (fs.existsSync(src)) {
-        fs.copyFileSync(src, path.join(pluginDir, fileName));
+        assertNotSymlink(dest);
+        fs.copyFileSync(src, dest);
       }
     }
     for (const dirName of ['server', 'skills', 'rules', 'agents', 'assets']) {
@@ -343,17 +455,52 @@ function installAntigravityPlugin(pluginDir, credentialsFile, dryRun) {
         copyDirRecursive(srcDir, path.join(pluginDir, dirName));
       }
     }
-    fs.writeFileSync(path.join(pluginDir, 'mcp_config.json'), mcpConfig, 'utf8');
+    atomicWriteWithBackup(path.join(pluginDir, 'mcp_config.json'), mcpConfig);
   }
   return { filePath: path.join(pluginDir, 'mcp_config.json'), content: mcpConfig };
 }
 
-async function promptForCredentials(opts) {
-  let apiKey = opts.apiKey;
+async function readSecretFromStdin(stdin = process.stdin) {
+  if (stdin.isTTY) {
+    throw new Error(
+      '--api-secret-stdin requires piped or redirected non-TTY stdin (or set BTCTURK_API_SECRET in environment).'
+    );
+  }
+  const chunks = [];
+  let totalBytes = 0;
+  for await (const chunk of stdin) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf8');
+    totalBytes += buf.length;
+    if (totalBytes > MAX_SECRET_STDIN_BYTES) {
+      throw new Error(`API secret on stdin exceeds maximum length (${MAX_SECRET_STDIN_BYTES} bytes).`);
+    }
+    chunks.push(buf);
+  }
+  const secret = Buffer.concat(chunks).toString('utf8').trim();
+  if (!secret) {
+    throw new Error('--api-secret-stdin received an empty secret on stdin.');
+  }
+  return secret;
+}
+
+async function promptForCredentials(opts, env = process.env) {
+  let apiKey = opts.apiKey || cleanEnvValue(env.BTCTURK_API_KEY);
   let apiSecret = opts.apiSecret;
+  if (opts.apiSecretStdin) {
+    if (opts.apiSecret) {
+      throw new Error('Cannot combine --api-secret and --api-secret-stdin.');
+    }
+    apiSecret = await readSecretFromStdin();
+    if (!apiKey) {
+      throw new Error('--api-key (or BTCTURK_API_KEY) is required when using --api-secret-stdin.');
+    }
+  } else if (!apiSecret) {
+    apiSecret = cleanEnvValue(env.BTCTURK_API_SECRET);
+  }
+
   let allowTrading = opts.allowTrading ?? true;
   let allowWithdrawals = opts.allowWithdrawals ?? false;
-  let maxOrderNotional = opts.maxOrderNotional;
+  let maxOrderNotional = opts.maxOrderNotional || cleanEnvValue(env.BTCTURK_MAX_ORDER_NOTIONAL);
 
   if (!apiKey || !apiSecret) {
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
@@ -399,10 +546,11 @@ function printHelp() {
       `Supported targets:\n  ${SUPPORTED_TARGETS.join(', ')}`,
       '',
       'Options:',
-      '  --configure                    Save API key/secret (OS keychain preferred, 0600 JSON fallback)',
+      '  --configure                    Save API key/secret (OS keychain preferred, 0600 JSON fallback; reads BTCTURK_API_SECRET env if set)',
       '  --no-keychain                  Store API secret in 0600 credentials JSON instead of OS keychain',
       '  --api-key <key>                Provide public API key non-interactively',
-      '  --api-secret <secret>          Provide Base64 API secret non-interactively',
+      '  --api-secret-stdin             Read Base64 API secret from piped non-TTY stdin (recommended over --api-secret)',
+      '  --api-secret <secret>          [Deprecated] Provide Base64 API secret via argv (warns: visible in ps/history)',
       '  --allow-trading <true|false>   Enable/disable order mutations (default: true)',
       '  --allow-withdrawals <bool>     Enable/disable withdrawals (default: false)',
       '  --max-order-notional <cap>     Optional per-order notional cap (e.g. 100 or USDT:100,TRY:3500)',
@@ -423,6 +571,12 @@ async function main() {
     return;
   }
 
+  if (opts.usedDeprecatedApiSecretArg) {
+    process.stderr.write(
+      'Security warning: --api-secret exposes your API secret in process listings (ps) and shell history. Prefer --api-secret-stdin or BTCTURK_API_SECRET environment variable.\n'
+    );
+  }
+
   if (!SUPPORTED_TARGETS.includes(opts.target)) {
     process.stderr.write(`Unknown target "${opts.target}". Supported: ${SUPPORTED_TARGETS.join(', ')}\n`);
     process.exitCode = 1;
@@ -431,7 +585,7 @@ async function main() {
 
   const credentialsFile = opts.credentialsFile || getDefaultCredentialsPath(opts.homeDir);
 
-  if (opts.configure || opts.apiKey || opts.apiSecret) {
+  if (opts.configure || opts.apiKey || opts.apiSecret || opts.apiSecretStdin) {
     const creds = await promptForCredentials(opts);
     if (creds.apiKey && creds.apiSecret) {
       if (opts.dryRun) {
@@ -463,17 +617,17 @@ async function main() {
     process.stdout.write('# VS Code / GitHub Copilot User mcp.json\n');
     process.stdout.write(`${JSON.stringify({ servers: { 'btcturk-global': { type: 'stdio', ...entry } } }, null, 2)}\n\n`);
     process.stdout.write('# Claude Code / Cowork plugin install\n');
-    process.stdout.write(`claude --plugin-dir ${REPO_ROOT}\n`);
+    process.stdout.write(`claude --plugin-dir ${shellQuote(REPO_ROOT)}\n`);
     return;
   }
 
   if (opts.target === 'claude-code' && !opts.writeClaudeJson) {
     const envFlags = entry.env
-      ? Object.entries(entry.env).map(([k, v]) => `-e ${k}=${v}`).join(' ')
+      ? Object.entries(entry.env).map(([k, v]) => `-e ${k}=${shellQuote(v)}`).join(' ')
       : '';
     process.stdout.write('# Recommended non-destructive setup for Claude Code / Cowork:\n');
-    process.stdout.write(`claude mcp add btcturk-global ${envFlags ? `${envFlags} ` : ''}-- node ${SERVER_ENTRY}\n`);
-    process.stdout.write(`# Or load the full plugin directly:\nclaude --plugin-dir ${REPO_ROOT}\n`);
+    process.stdout.write(`claude mcp add btcturk-global ${envFlags ? `${envFlags} ` : ''}-- node ${shellQuote(SERVER_ENTRY)}\n`);
+    process.stdout.write(`# Or load the full plugin directly:\nclaude --plugin-dir ${shellQuote(REPO_ROOT)}\n`);
     process.stdout.write('# (Pass --write-claude-json if you explicitly want this script to edit ~/.claude.json directly.)\n');
     return;
   }
@@ -531,7 +685,22 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  process.stderr.write(`Installer error: ${err?.message || err}\n`);
-  process.exitCode = 1;
-});
+let isDirectRun = false;
+if (typeof process !== 'undefined' && Array.isArray(process.argv) && process.argv[1]) {
+  try {
+    const entryUrl = pathToFileURL(fs.realpathSync(process.argv[1])).href;
+    isDirectRun = entryUrl === import.meta.url;
+  } catch {
+    isDirectRun = false;
+  }
+}
+
+if (isDirectRun) {
+  main().catch((err) => {
+    const secret = (process.env.BTCTURK_API_SECRET || '').trim();
+    const raw = String(err?.message || err || 'unknown error');
+    const safe = secret ? raw.split(secret).join('[REDACTED]') : raw;
+    process.stderr.write(`Installer error: ${safe}\n`);
+    process.exitCode = 1;
+  });
+}
