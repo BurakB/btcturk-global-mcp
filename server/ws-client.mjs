@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import net from 'node:net';
 import tls from 'node:tls';
-import { buildWsAuthMessage, createStampGenerator } from './auth.mjs';
+import { buildWsAuthMessage, createStampGenerator, defaultStampGenerator } from './auth.mjs';
 import { BtcTurkApiError } from './errors.mjs';
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
@@ -89,6 +89,7 @@ export class BtcTurkWebSocketClient {
    *   nonceMs?: number,
    *   connectTimeoutMs?: number,
    *   nowFn?: () => number,
+   *   nextStamp?: () => number,
    *   socketFactory?: (opts: { host: string, port: number, isTls: boolean }) => import('node:stream').Duplex
    * }} options
    */
@@ -100,7 +101,7 @@ export class BtcTurkWebSocketClient {
     this.connectTimeoutMs = options.connectTimeoutMs ?? 8_000;
     this.nowFn = options.nowFn ?? (() => Date.now());
     this.socketFactory = options.socketFactory ?? null;
-    this.nextStamp = createStampGenerator(this.nowFn);
+    this.nextStamp = options.nextStamp ?? (options.nowFn ? createStampGenerator(this.nowFn) : defaultStampGenerator);
 
     this.socket = null;
     this.buffer = Buffer.alloc(0);
@@ -406,6 +407,7 @@ export class BtcTurkWebSocketClient {
  *   apiKey?: string,
  *   apiSecret?: string,
  *   nonceMs?: number,
+ *   nextStamp?: () => number,
  *   authenticate?: boolean,
  *   subscriptions?: Array<{ channel: string, event: string }>,
  *   durationMs?: number,
@@ -430,6 +432,7 @@ export async function captureWebSocketSnapshot(options) {
     apiKey: options.apiKey,
     apiSecret: options.apiSecret,
     nonceMs: options.nonceMs,
+    nextStamp: options.nextStamp,
     socketFactory: options.socketFactory
   });
 
@@ -463,10 +466,18 @@ export async function captureWebSocketSnapshot(options) {
     client.close();
   }
 
+  const authRequested = Boolean(options.authenticate);
+  const authenticated = authRequested && Boolean(
+    loginResult &&
+    (loginResult.ok === true || loginResult.success === true || loginResult.message === 'OK')
+  );
+
   return {
     wsUrl: options.wsUrl,
-    authenticated: Boolean(options.authenticate),
+    authRequested,
+    authenticated,
     loginResult,
+    loginMessage: loginResult?.message ?? null,
     subscriptionResults,
     lastError: client.lastError ? client.lastError.message : null,
     capturedCount: messages.length,

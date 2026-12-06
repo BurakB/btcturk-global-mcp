@@ -282,13 +282,30 @@ export function parseApiError(status, body, headers = null, requiredPermission =
   const retryAfterSeconds = Number.isFinite(retryAfterNum) ? retryAfterNum : null;
 
   if (status === 401) {
+    const bodyObj = body && typeof body === 'object' && !Array.isArray(body) ? body : null;
+    const numericCode = typeof bodyObj?.code === 'number' ? bodyObj.code : null;
+    const apiMessage = typeof bodyObj?.message === 'string'
+      ? bodyObj.message
+      : typeof bodyObj?.title === 'string'
+        ? bodyObj.title
+        : typeof body === 'string' && body.trim()
+          ? body.trim()
+          : null;
+    const detail = typeof bodyObj?.detail === 'string' ? bodyObj.detail : null;
     const permNote = requiredPermission
       ? ` Verify the key includes the "${requiredPermission}" permission group.`
       : '';
+    const apiSuffix = numericCode !== null || apiMessage
+      ? ` (code ${numericCode ?? 'unknown'}${apiMessage ? `, ${apiMessage}` : ''}${detail ? `: ${detail}` : ''})`
+      : '';
     return new BtcTurkApiError(
-      `HTTP 401 Unauthorized from BtcTurk Global API.${permNote}`,
+      `HTTP 401 Unauthorized from BtcTurk Global API${apiSuffix}.${permNote}`,
       {
         status: 401,
+        code: numericCode,
+        apiMessage,
+        detail,
+        data: bodyObj?.data ?? null,
         hint: [
           'Check in order:',
           '1) X-PCK, X-Stamp, and X-Signature headers are present;',

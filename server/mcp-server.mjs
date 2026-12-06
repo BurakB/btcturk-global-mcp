@@ -1,4 +1,9 @@
+import fs from 'node:fs';
 import readline from 'node:readline';
+
+const PKG_VERSION = JSON.parse(
+  fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')
+).version;
 
 const SUPPORTED_PROTOCOL_VERSIONS = [
   '2025-11-25',
@@ -9,7 +14,7 @@ const SUPPORTED_PROTOCOL_VERSIONS = [
 
 const SERVER_INFO = {
   name: 'btcturk-global-mcp',
-  version: '0.9.1'
+  version: PKG_VERSION
 };
 
 /**
@@ -21,7 +26,8 @@ const SERVER_INFO = {
  *   resourceRegistry: ReturnType<import('./resources.mjs').createResourcesAndPrompts>,
  *   input?: NodeJS.ReadableStream,
  *   output?: NodeJS.WritableStream,
- *   errOutput?: NodeJS.WritableStream
+ *   errOutput?: NodeJS.WritableStream,
+ *   onClose?: () => void
  * }} options
  */
 export function startMcpStdioServer({
@@ -29,18 +35,36 @@ export function startMcpStdioServer({
   resourceRegistry,
   input = process.stdin,
   output = process.stdout,
-  errOutput = process.stderr
+  errOutput = process.stderr,
+  onClose
 }) {
+  let outputClosed = false;
+  if (typeof output?.on === 'function') {
+    output.on('error', (err) => {
+      outputClosed = true;
+      if (err?.code !== 'EPIPE') {
+        errOutput.write(`[btcturk-global-mcp] Output stream error: ${err?.message || err}\n`);
+      }
+    });
+  }
+
   function writeMessage(msg) {
-    output.write(`${JSON.stringify(msg)}\n`);
+    if (outputClosed || output.destroyed || output.writableEnded) {
+      return;
+    }
+    try {
+      output.write(`${JSON.stringify(msg)}\n`);
+    } catch {
+      outputClosed = true;
+    }
   }
 
-  function sendResult(id, result) {
-    writeMessage({ jsonrpc: '2.0', id, result });
+  function makeResult(id, result) {
+    return { jsonrpc: '2.0', id, result };
   }
 
-  function sendError(id, code, message, data) {
-    writeMessage({
+  function makeError(id, code, message, data) {
+    return {
       jsonrpc: '2.0',
       id: id ?? null,
       error: {
@@ -48,25 +72,24 @@ export function startMcpStdioServer({
         message,
         ...(data !== undefined ? { data } : {})
       }
-    });
+    };
   }
 
-  async function handleRequest(msg) {
+  async function processMessage(msg) {
     const isPlainObj = msg !== null && typeof msg === 'object' && !Array.isArray(msg);
+    if (isPlainObj && !('method' in msg) && ('result' in msg || 'error' in msg)) {
+      // JSON-RPC responses sent by the client never receive a server reply.
+      return null;
+    }
     if (!isPlainObj || msg.jsonrpc !== '2.0' || typeof msg.method !== 'string') {
-      sendError(isPlainObj && 'id' in msg ? msg.id : null, -32600, 'Invalid Request');
-      return;
+      return makeError(isPlainObj && 'id' in msg ? msg.id : null, -32600, 'Invalid Request');
     }
 
     const { id, method, params } = msg;
     const isNotification = id === undefined;
 
-    // Notifications do not expect responses.
-    if (method === 'notifications/initialized' || method === 'notifications/cancelled') {
-      return;
-    }
-    if (isNotification) {
-      return;
+    if (method === 'notifications/initialized' || method === 'notifications/cancelled' || isNotification) {
+      return null;
     }
 
     try {
@@ -76,7 +99,7 @@ export function startMcpStdioServer({
           const protocolVersion = SUPPORTED_PROTOCOL_VERSIONS.includes(requested)
             ? requested
             : SUPPORTED_PROTOCOL_VERSIONS[0];
-          sendResult(id, {
+          return makeResult(id, {
             protocolVersion,
             capabilities: {
               tools: { listChanged: false },
@@ -86,33 +109,25 @@ export function startMcpStdioServer({
             },
             serverInfo: SERVER_INFO
           });
-          return;
         }
 
-        case 'ping': {
-          sendResult(id, {});
-          return;
-        }
+        case 'ping':
+          return makeResult(id, {});
 
-        case 'logging/setLevel': {
-          sendResult(id, {});
-          return;
-        }
+        case 'logging/setLevel':
+          return makeResult(id, {});
 
-        case 'tools/list': {
-          sendResult(id, { tools: toolRegistry.listTools() });
-          return;
-        }
+        case 'tools/list':
+          return makeResult(id, { tools: toolRegistry.listTools() });
 
         case 'tools/call': {
           const toolName = params?.name;
           if (!toolName || typeof toolName !== 'string') {
-            sendError(id, -32602, 'Invalid params: tools/call requires string "name"');
-            return;
+            return makeError(id, -32602, 'Invalid params: tools/call requires string "name"');
           }
           try {
             const result = await toolRegistry.callTool(toolName, params?.arguments ?? {});
-            sendResult(id, {
+            return makeResult(id, {
               content: [
                 {
                   type: 'text',
@@ -125,7 +140,7 @@ export function startMcpStdioServer({
             const payload = typeof toolErr?.toJSON === 'function'
               ? toolErr.toJSON()
               : { error: true, source: 'local', message: toolErr?.message || String(toolErr) };
-            sendResult(id, {
+            return makeResult(id, {
               content: [
                 {
                   type: 'text',
@@ -135,56 +150,63 @@ export function startMcpStdioServer({
               isError: true
             });
           }
-          return;
         }
 
-        case 'resources/list': {
-          sendResult(id, { resources: resourceRegistry.listResources() });
-          return;
-        }
+        case 'resources/list':
+          return makeResult(id, { resources: resourceRegistry.listResources() });
 
         case 'resources/read': {
           const uri = params?.uri;
           if (!uri || typeof uri !== 'string') {
-            sendError(id, -32602, 'Invalid params: resources/read requires string "uri"');
-            return;
+            return makeError(id, -32602, 'Invalid params: resources/read requires string "uri"');
           }
           const resource = resourceRegistry.readResource(uri);
           if (!resource) {
-            sendError(id, -32002, `Resource not found: ${uri}`);
-            return;
+            return makeError(id, -32002, `Resource not found: ${uri}`);
           }
-          sendResult(id, resource);
-          return;
+          return makeResult(id, resource);
         }
 
-        case 'prompts/list': {
-          sendResult(id, { prompts: resourceRegistry.listPrompts() });
-          return;
-        }
+        case 'prompts/list':
+          return makeResult(id, { prompts: resourceRegistry.listPrompts() });
 
         case 'prompts/get': {
           const promptName = params?.name;
           if (!promptName || typeof promptName !== 'string') {
-            sendError(id, -32602, 'Invalid params: prompts/get requires string "name"');
-            return;
+            return makeError(id, -32602, 'Invalid params: prompts/get requires string "name"');
           }
           const prompt = resourceRegistry.getPrompt(promptName, params?.arguments ?? {});
           if (!prompt) {
-            sendError(id, -32602, `Prompt not found: ${promptName}`);
-            return;
+            return makeError(id, -32602, `Prompt not found: ${promptName}`);
           }
-          sendResult(id, prompt);
-          return;
+          return makeResult(id, prompt);
         }
 
-        default: {
-          sendError(id, -32601, `Method not found: ${method}`);
-        }
+        default:
+          return makeError(id, -32601, `Method not found: ${method}`);
       }
     } catch (err) {
       errOutput.write(`[btcturk-global-mcp] Internal error handling ${method}: ${err?.stack || err}\n`);
-      sendError(id, -32603, err?.message || 'Internal error');
+      return makeError(id, -32603, err?.message || 'Internal error');
+    }
+  }
+
+  async function dispatchParsed(parsed) {
+    if (Array.isArray(parsed)) {
+      if (parsed.length === 0) {
+        writeMessage(makeError(null, -32600, 'Invalid Request'));
+        return;
+      }
+      const batchResponses = (await Promise.all(parsed.map(processMessage))).filter(Boolean);
+      if (batchResponses.length > 0) {
+        writeMessage(batchResponses);
+      }
+      return;
+    }
+
+    const response = await processMessage(parsed);
+    if (response) {
+      writeMessage(response);
     }
   }
 
@@ -192,6 +214,8 @@ export function startMcpStdioServer({
     input,
     crlfDelay: Infinity
   });
+
+  const inFlight = new Set();
 
   rl.on('line', (line) => {
     const trimmed = line.trim();
@@ -203,11 +227,23 @@ export function startMcpStdioServer({
       parsed = JSON.parse(trimmed);
     } catch (err) {
       errOutput.write(`[btcturk-global-mcp] Parse error: ${err?.message || err}\n`);
-      sendError(null, -32700, 'Parse error');
+      writeMessage(makeError(null, -32700, 'Parse error'));
       return;
     }
-    handleRequest(parsed).catch((err) => {
-      errOutput.write(`[btcturk-global-mcp] Unhandled request error: ${err?.stack || err}\n`);
+
+    const pending = dispatchParsed(parsed)
+      .catch((err) => {
+        errOutput.write(`[btcturk-global-mcp] Unhandled request error: ${err?.stack || err}\n`);
+      })
+      .finally(() => {
+        inFlight.delete(pending);
+      });
+    inFlight.add(pending);
+  });
+
+  rl.on('close', () => {
+    Promise.allSettled([...inFlight]).then(() => {
+      onClose?.();
     });
   });
 

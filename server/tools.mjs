@@ -54,6 +54,26 @@ function evaluateNotionalCap(capConfig, quoteSymbol, estimatedNotional) {
   };
 }
 
+function resolveMarketSellCapEstimate(marketEstimate, capConfig, quoteSymbol, fallbackNotional) {
+  if (!marketEstimate) {
+    return { estimatedNotional: fallbackNotional, depthInsufficient: false };
+  }
+  const hasQuote = marketEstimate.estimatedQuoteAmount && Number(marketEstimate.estimatedQuoteAmount) > 0;
+  const partialQuote = hasQuote ? marketEstimate.estimatedQuoteAmount : null;
+  if (marketEstimate.fullyFilled) {
+    return { estimatedNotional: partialQuote ?? fallbackNotional, depthInsufficient: false };
+  }
+  const cap = resolveMaxOrderNotional(capConfig, quoteSymbol);
+  if (cap && partialQuote && compareDecimals(partialQuote, cap) > 0) {
+    return { estimatedNotional: partialQuote, depthInsufficient: true };
+  }
+  if (cap) {
+    // Remaining base quantity is uncovered by top-100 bids -> fail closed rather than underestimating.
+    return { estimatedNotional: null, depthInsufficient: true };
+  }
+  return { estimatedNotional: partialQuote ?? fallbackNotional, depthInsufficient: true };
+}
+
 /**
  * Creates the full BtcTurk Global MCP tool registry (29 tools) bound to a REST client and config.
  * @param {{
@@ -108,8 +128,12 @@ export function createTools({ client, config, wsCaptureFn = captureWebSocketSnap
           },
           summaryOnly: {
             type: 'boolean',
+            description: 'Return compact symbol summaries without full currency arrays (defaults to true when no filter or full=true is provided).'
+          },
+          full: {
+            type: 'boolean',
             default: false,
-            description: 'If true, return compact symbol summaries (name, status, scales, orderMethods, minExchangeValue) without full currency arrays.'
+            description: 'If true and no pair/currency filter is provided, return the complete raw ExchangeInfo payload (~350KB).'
           },
           forceRefresh: {
             type: 'boolean',
@@ -119,7 +143,9 @@ export function createTools({ client, config, wsCaptureFn = captureWebSocketSnap
       },
       handler: async (args = {}) => {
         const res = await client.getExchangeInfo({ forceRefresh: Boolean(args.forceRefresh) });
-        if (!args.pairSymbol && !args.currencySymbol && !args.summaryOnly) {
+        const hasFilter = Boolean(args.pairSymbol || args.currencySymbol);
+        const useSummary = args.summaryOnly === true || (!hasFilter && !args.full && args.summaryOnly !== false);
+        if (!hasFilter && !useSummary) {
           return res;
         }
         const data = res?.data ?? {};
@@ -129,7 +155,7 @@ export function createTools({ client, config, wsCaptureFn = captureWebSocketSnap
           ? (data.symbols ?? []).filter((s) => normalizePairSymbol(s.name) === pairFilter)
           : (data.symbols ?? []);
 
-        if (args.summaryOnly) {
+        if (useSummary) {
           return {
             ...res,
             data: {
@@ -147,7 +173,10 @@ export function createTools({ client, config, wsCaptureFn = captureWebSocketSnap
                   orderMethods: s.orderMethods,
                   minExchangeValue: pf?.minExchangeValue ?? null
                 };
-              })
+              }),
+              ...(!hasFilter && args.summaryOnly === undefined
+                ? { note: 'Returned compact summary to keep context small. Pass pairSymbol, currencySymbol, or full: true for full metadata.' }
+                : {})
             }
           };
         }
@@ -596,12 +625,13 @@ export function createTools({ client, config, wsCaptureFn = captureWebSocketSnap
 
         let marketEstimate = null;
         let estimatedNotional = validation.estimatedTotal;
+        let depthInsufficient = false;
 
         if (method === 'market' && type === 'sell' && symbolInfo && (args.dryRun || config.maxOrderNotional)) {
           marketEstimate = await computeMarketEstimate(symbolInfo, 'sell', validation.normalizedQuantity);
-          if (marketEstimate.estimatedQuoteAmount && Number(marketEstimate.estimatedQuoteAmount) > 0) {
-            estimatedNotional = marketEstimate.estimatedQuoteAmount;
-          }
+          const resolved = resolveMarketSellCapEstimate(marketEstimate, config.maxOrderNotional, symbolInfo.denominator, estimatedNotional);
+          estimatedNotional = resolved.estimatedNotional;
+          depthInsufficient = resolved.depthInsufficient;
         } else if (method === 'market' && type === 'buy' && symbolInfo && args.dryRun) {
           marketEstimate = await computeMarketEstimate(symbolInfo, 'buy', validation.normalizedQuantity);
         }
@@ -612,7 +642,9 @@ export function createTools({ client, config, wsCaptureFn = captureWebSocketSnap
         if (args.dryRun) {
           if (notionalCap.configured && !notionalCap.withinLimit) {
             validation.warnings.push(
-              `Estimated notional (${notionalCap.estimatedNotional ?? 'unknown'} ${quoteSymbol}) exceeds BTCTURK_MAX_ORDER_NOTIONAL (${notionalCap.cap} ${quoteSymbol}).`
+              depthInsufficient && notionalCap.estimatedNotional === null
+                ? `Visible orderbook depth did not cover full market sell order; blocked by BTCTURK_MAX_ORDER_NOTIONAL (${notionalCap.cap} ${quoteSymbol}).`
+                : `Estimated notional (${notionalCap.estimatedNotional ?? 'unknown'} ${quoteSymbol}) exceeds BTCTURK_MAX_ORDER_NOTIONAL (${notionalCap.cap} ${quoteSymbol}).`
             );
           }
           return {
@@ -640,9 +672,11 @@ export function createTools({ client, config, wsCaptureFn = captureWebSocketSnap
         }
 
         if (notionalCap.configured && !notionalCap.withinLimit) {
-          const msg = notionalCap.estimatedNotional === null
-            ? `Blocked by BTCTURK_MAX_ORDER_NOTIONAL (${notionalCap.cap} ${quoteSymbol}): could not estimate quote notional from order book.`
-            : `Blocked by BTCTURK_MAX_ORDER_NOTIONAL: estimated order notional (${notionalCap.estimatedNotional} ${quoteSymbol}) exceeds cap (${notionalCap.cap} ${quoteSymbol}).`;
+          const msg = depthInsufficient && notionalCap.estimatedNotional === null
+            ? `Blocked by BTCTURK_MAX_ORDER_NOTIONAL (${notionalCap.cap} ${quoteSymbol}): visible order book depth is insufficient to cover full market sell order.`
+            : notionalCap.estimatedNotional === null
+              ? `Blocked by BTCTURK_MAX_ORDER_NOTIONAL (${notionalCap.cap} ${quoteSymbol}): could not estimate quote notional from order book.`
+              : `Blocked by BTCTURK_MAX_ORDER_NOTIONAL: estimated order notional (${notionalCap.estimatedNotional} ${quoteSymbol}) exceeds cap (${notionalCap.cap} ${quoteSymbol}).`;
           throw new BtcTurkApiError(msg, {
             status: 403,
             source: 'local',
@@ -790,18 +824,23 @@ export function createTools({ client, config, wsCaptureFn = captureWebSocketSnap
 
         let marketEstimate = null;
         let estimatedNotional = validation.estimatedTotal;
+        let depthInsufficient = false;
 
         if (method === 'market' && args.estimateFill !== false) {
           marketEstimate = await computeMarketEstimate(symbolInfo, type, validation.normalizedQuantity);
-          if (type === 'sell' && marketEstimate.estimatedQuoteAmount && Number(marketEstimate.estimatedQuoteAmount) > 0) {
-            estimatedNotional = marketEstimate.estimatedQuoteAmount;
-            const pf = Array.isArray(symbolInfo.filters)
-              ? symbolInfo.filters.find((f) => f.filterType === 'PRICE_FILTER') || symbolInfo.filters[0]
-              : null;
-            if (pf?.minExchangeValue != null && compareDecimals(estimatedNotional, pf.minExchangeValue) < 0) {
-              validation.warnings.push(
-                `Estimated market sell proceeds (${estimatedNotional} ${symbolInfo.denominator}) are below minExchangeValue (${pf.minExchangeValue} ${symbolInfo.denominator}).`
-              );
+          if (type === 'sell') {
+            const resolved = resolveMarketSellCapEstimate(marketEstimate, config.maxOrderNotional, symbolInfo.denominator, estimatedNotional);
+            estimatedNotional = resolved.estimatedNotional;
+            depthInsufficient = resolved.depthInsufficient;
+            if (marketEstimate.estimatedQuoteAmount && Number(marketEstimate.estimatedQuoteAmount) > 0) {
+              const pf = Array.isArray(symbolInfo.filters)
+                ? symbolInfo.filters.find((f) => f.filterType === 'PRICE_FILTER') || symbolInfo.filters[0]
+                : null;
+              if (pf?.minExchangeValue != null && compareDecimals(marketEstimate.estimatedQuoteAmount, pf.minExchangeValue) < 0) {
+                validation.warnings.push(
+                  `Estimated market sell proceeds (${marketEstimate.estimatedQuoteAmount} ${symbolInfo.denominator}) are below minExchangeValue (${pf.minExchangeValue} ${symbolInfo.denominator}).`
+                );
+              }
             }
           }
         }
@@ -809,7 +848,9 @@ export function createTools({ client, config, wsCaptureFn = captureWebSocketSnap
         const notionalCap = evaluateNotionalCap(config.maxOrderNotional, symbolInfo.denominator, estimatedNotional);
         if (notionalCap.configured && !notionalCap.withinLimit) {
           validation.warnings.push(
-            `Estimated notional (${notionalCap.estimatedNotional ?? 'unknown'} ${symbolInfo.denominator}) exceeds BTCTURK_MAX_ORDER_NOTIONAL (${notionalCap.cap} ${symbolInfo.denominator}).`
+            depthInsufficient && notionalCap.estimatedNotional === null
+              ? `Visible orderbook depth did not cover full market sell order; blocked by BTCTURK_MAX_ORDER_NOTIONAL (${notionalCap.cap} ${symbolInfo.denominator}).`
+              : `Estimated notional (${notionalCap.estimatedNotional ?? 'unknown'} ${symbolInfo.denominator}) exceeds BTCTURK_MAX_ORDER_NOTIONAL (${notionalCap.cap} ${symbolInfo.denominator}).`
           );
         }
 
@@ -874,6 +915,7 @@ export function createTools({ client, config, wsCaptureFn = captureWebSocketSnap
           apiKey: config.apiKey,
           apiSecret: config.apiSecret,
           nonceMs: config.nonceMs,
+          nextStamp: client.nextStamp,
           authenticate: Boolean(args.authenticate),
           subscriptions: args.subscriptions ?? [],
           durationMs: args.durationMs ?? 2000,

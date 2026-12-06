@@ -271,6 +271,11 @@ export function validateOrderInput(input, symbolInfo = null) {
 
   const normalizedPair = normalizePairSymbol(pairSymbol);
   let estimatedTotal = null;
+  if (orderMethod === 'limit') {
+    estimatedTotal = multiplyDecimals(normalizedPrice, normalizedQuantity);
+  } else if (orderMethod === 'market' && orderType === 'buy') {
+    estimatedTotal = normalizedQuantity;
+  }
   const appliedRules = {};
 
   if (symbolInfo) {
@@ -341,7 +346,6 @@ export function validateOrderInput(input, symbolInfo = null) {
         }
       }
 
-      estimatedTotal = multiplyDecimals(normalizedPrice, normalizedQuantity);
       if (priceFilter?.minExchangeValue != null && compareDecimals(estimatedTotal, priceFilter.minExchangeValue) < 0) {
         throw new BtcTurkApiError(
           `Order total (${estimatedTotal} ${symbolInfo.denominator}) is below minExchangeValue (${priceFilter.minExchangeValue} ${symbolInfo.denominator}) for ${symbolInfo.name}.`,
@@ -349,7 +353,6 @@ export function validateOrderInput(input, symbolInfo = null) {
         );
       }
     } else if (isMarketBuy) {
-      estimatedTotal = normalizedQuantity;
       if (priceFilter?.minExchangeValue != null && compareDecimals(normalizedQuantity, priceFilter.minExchangeValue) < 0) {
         warnings.push(
           `Market buy quantity (${normalizedQuantity} ${symbolInfo.denominator}) is below minExchangeValue (${priceFilter.minExchangeValue} ${symbolInfo.denominator}); the exchange may reject small orders.`

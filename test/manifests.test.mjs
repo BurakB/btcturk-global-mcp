@@ -173,12 +173,13 @@ test('Universal installer writes self-contained Antigravity copy, user-level VS 
     assert.match(ccOut, /claude mcp add btcturk-global/);
     assert.equal(fs.existsSync(path.join(tmpHome, '.claude.json')), false);
 
-    // Explicit --write-claude-json writes to tmpHome/.claude.json
+    // Explicit --write-claude-json writes to tmpHome/.claude.json using process.execPath
     execFileSync(process.execPath, [installer, '--target', 'claude-code', '--write-claude-json', '--home-dir', tmpHome], {
       encoding: 'utf8'
     });
     const claudeCode = JSON.parse(fs.readFileSync(path.join(tmpHome, '.claude.json'), 'utf8'));
     assert.ok(claudeCode.mcpServers['btcturk-global']);
+    assert.equal(claudeCode.mcpServers['btcturk-global'].command, process.execPath);
 
     for (const target of ['antigravity', 'claude-desktop', 'cursor', 'gemini', 'codex', 'vscode', 'zed']) {
       execFileSync(process.execPath, [installer, '--target', target, '--home-dir', tmpHome], { encoding: 'utf8' });
@@ -207,6 +208,75 @@ test('Universal installer writes self-contained Antigravity copy, user-level VS 
 
     const zedSettings = JSON.parse(fs.readFileSync(path.join(tmpHome, '.config/zed/settings.json'), 'utf8'));
     assert.ok(zedSettings.context_servers['btcturk-global']);
+  } finally {
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+  }
+});
+
+test('Installer handles JSONC with .bak backup, quoted Codex TOML sections, and unified version across manifests', () => {
+  const pkgVersion = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf8')).version;
+  for (const rel of [
+    'plugin.json',
+    'manifest.json',
+    'gemini-extension.json',
+    '.claude-plugin/plugin.json',
+    '.cursor-plugin/plugin.json',
+    '.github/plugin/plugin.json',
+    '.codex-plugin/plugin.json'
+  ]) {
+    const parsed = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, rel), 'utf8'));
+    assert.equal(parsed.version, pkgVersion, `${rel} version must match package.json (${pkgVersion})`);
+  }
+
+  const cliVersion = execFileSync(process.execPath, [path.join(REPO_ROOT, 'bin', 'btcturk-global-mcp.mjs'), '--version'], {
+    encoding: 'utf8'
+  }).trim();
+  assert.equal(cliVersion, `btcturk-global-mcp ${pkgVersion}`);
+
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'btcturk-upg-'));
+  const installer = path.join(REPO_ROOT, 'bin', 'install.mjs');
+  try {
+    // M18: JSONC comments + URL inside string + trailing comma + .bak backup
+    const zedPath = path.join(tmpHome, '.config/zed/settings.json');
+    fs.mkdirSync(path.dirname(zedPath), { recursive: true });
+    fs.writeFileSync(
+      zedPath,
+      '// Zed config comment\n{\n  /* block comment */\n  "homepage": "https://example.com//keep",\n  "theme": "One Dark",\n}\n',
+      'utf8'
+    );
+    execFileSync(process.execPath, [installer, '--target', 'zed', '--home-dir', tmpHome], { encoding: 'utf8' });
+    assert.ok(fs.existsSync(`${zedPath}.bak`));
+    const updatedZed = JSON.parse(fs.readFileSync(zedPath, 'utf8'));
+    assert.equal(updatedZed.homepage, 'https://example.com//keep');
+    assert.ok(updatedZed.context_servers['btcturk-global']);
+
+    // M17: Quoted Codex TOML sections + orphan .env + preserved comments on subsequent sections
+    const codexPath = path.join(tmpHome, '.codex/config.toml');
+    fs.mkdirSync(path.dirname(codexPath), { recursive: true });
+    fs.writeFileSync(
+      codexPath,
+      [
+        '[mcp_servers."btcturk-global"]',
+        'command = "node"',
+        'args = ["/old/path"]',
+        '',
+        '[mcp_servers."btcturk-global".env]',
+        'OLD_VAR = "1"',
+        '',
+        '# Keep this comment for another server',
+        '[mcp_servers.other]',
+        'command = "python3"',
+        ''
+      ].join('\n'),
+      'utf8'
+    );
+    execFileSync(process.execPath, [installer, '--target', 'codex', '--home-dir', tmpHome], { encoding: 'utf8' });
+    assert.ok(fs.existsSync(`${codexPath}.bak`));
+    const updatedToml = fs.readFileSync(codexPath, 'utf8');
+    assert.equal(updatedToml.includes('"btcturk-global"'), false);
+    assert.equal(updatedToml.includes('OLD_VAR'), false);
+    assert.match(updatedToml, /# Keep this comment for another server\n\[mcp_servers\.other\]/);
+    assert.match(updatedToml, /\[mcp_servers\.btcturk-global\]/);
   } finally {
     fs.rmSync(tmpHome, { recursive: true, force: true });
   }

@@ -329,3 +329,48 @@ test('X-Stamp is generated after rateLimiter.acquire() resolves so queued reques
   await client.getBalances();
   assert.equal(sentStamp, 1_750_000_006_000);
 });
+
+test('Request timeout covers response.text() body read and 401 errors preserve API body metadata', async () => {
+  const stalledBodyClient = new BtcTurkGlobalClient({
+    config: makeConfig(),
+    requestTimeoutMs: 25,
+    rateLimiter: new SlidingWindowRateLimiter({ minSpacingMs: 0 }),
+    fetchImpl: async (_url, init) => ({
+      ok: true,
+      status: 200,
+      headers: new Headers(),
+      text: () =>
+        new Promise((_, reject) => {
+          init.signal.addEventListener('abort', () => {
+            const e = new Error('aborted during body');
+            e.name = 'AbortError';
+            reject(e);
+          });
+        })
+    })
+  });
+
+  await assert.rejects(
+    () => stalledBodyClient.getBalances(),
+    (err) => err.status === 503 && err.message.includes('timed out')
+  );
+
+  const client401 = new BtcTurkGlobalClient({
+    config: makeConfig(),
+    rateLimiter: new SlidingWindowRateLimiter({ minSpacingMs: 0 }),
+    fetchImpl: mockFetch(() => ({
+      status: 401,
+      body: { code: 1001, message: 'INVALID_TIMESTAMP', data: { skew: 9000 } }
+    }))
+  });
+
+  await assert.rejects(
+    () => client401.getBalances(),
+    (err) =>
+      err.status === 401 &&
+      err.code === 1001 &&
+      err.apiMessage === 'INVALID_TIMESTAMP' &&
+      err.data?.skew === 9000 &&
+      err.hint.includes('Total Funds')
+  );
+});

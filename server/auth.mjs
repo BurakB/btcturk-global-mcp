@@ -34,6 +34,8 @@ export function createStampGenerator(nowFn = () => Date.now()) {
   };
 }
 
+export const defaultStampGenerator = createStampGenerator();
+
 /**
  * Computes the BtcTurk Global Authentication V1 HMAC-SHA256 signature:
  * Base64(HMAC_SHA256(key = Base64Decode(apiSecret), message = UTF8(apiKey + stamp))).

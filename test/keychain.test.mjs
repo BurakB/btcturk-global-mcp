@@ -17,6 +17,7 @@ test('createKeychain invokes OS-specific commands for darwin, linux, and win32',
   macKc.saveSecret('my_sec');
   assert.equal(calls.at(-1).cmd, 'security');
   assert.deepEqual(calls.at(-1).args, ['-i']);
+  assert.equal(calls.at(-1).opts.timeout, 10_000);
   assert.equal(calls.at(-1).args.join(' ').includes('my_sec'), false);
   assert.match(calls.at(-1).opts.input, /^add-generic-password /);
   assert.match(calls.at(-1).opts.input, new RegExp(Buffer.from('my_sec', 'utf8').toString('hex')));
@@ -157,4 +158,48 @@ test('Keychain save failures never leak secrets or hex-encoded secrets into warn
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('isNotFoundError distinguishes platform missing secrets from real keychain errors', () => {
+  const linuxEmpty = createKeychain({
+    platform: 'linux',
+    execFileSyncImpl: () => {
+      const err = new Error('exit 1');
+      err.status = 1;
+      err.stderr = Buffer.from('');
+      throw err;
+    }
+  });
+  assert.equal(linuxEmpty.loadSecret(), null);
+
+  const linuxDbus = createKeychain({
+    platform: 'linux',
+    execFileSyncImpl: () => {
+      const err = new Error('exit 1');
+      err.status = 1;
+      err.stderr = Buffer.from('Cannot autolaunch D-Bus without X11');
+      throw err;
+    }
+  });
+  assert.throws(() => linuxDbus.loadSecret(), /Failed reading secret/);
+
+  const winNotFound = createKeychain({
+    platform: 'win32',
+    execFileSyncImpl: () => {
+      const err = new Error('0x80070490 Element not found');
+      err.status = 1;
+      throw err;
+    }
+  });
+  assert.equal(winNotFound.loadSecret(), null);
+
+  const winAccessDenied = createKeychain({
+    platform: 'win32',
+    execFileSyncImpl: () => {
+      const err = new Error('Access is denied');
+      err.status = 1;
+      throw err;
+    }
+  });
+  assert.throws(() => winAccessDenied.loadSecret(), /Failed reading secret/);
 });

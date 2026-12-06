@@ -99,39 +99,153 @@ function getPlatformConfigPath(target, homeDir, platform = process.platform) {
   }
 }
 
-function buildStdioServerEntry(credentialsFile, serverEntryPath = SERVER_ENTRY) {
+function buildStdioServerEntry(credentialsFile, serverEntryPath = SERVER_ENTRY, commandPath = process.execPath) {
   const env = {};
   if (credentialsFile && credentialsFile !== getDefaultCredentialsPath()) {
     env.BTCTURK_CREDENTIALS_FILE = credentialsFile;
   }
   return {
-    command: 'node',
+    command: commandPath,
     args: [serverEntryPath],
     ...(Object.keys(env).length > 0 ? { env } : {})
   };
+}
+
+/**
+ * Strips `//` line comments, `/* ... *\/` block comments, and trailing commas outside
+ * JSON strings so user JSONC configs (Zed, VS Code) can be safely parsed and merged.
+ * @param {string} text
+ * @returns {string}
+ */
+export function stripJsonComments(text) {
+  let out = '';
+  let inString = false;
+  let escaped = false;
+  let inLineComment = false;
+  let inBlockComment = false;
+
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    const next = text[i + 1];
+
+    if (inLineComment) {
+      if (ch === '\n' || ch === '\r') {
+        inLineComment = false;
+        out += ch;
+      }
+      continue;
+    }
+    if (inBlockComment) {
+      if (ch === '*' && next === '/') {
+        inBlockComment = false;
+        i += 1;
+      }
+      continue;
+    }
+    if (inString) {
+      out += ch;
+      if (escaped) {
+        escaped = false;
+      } else if (ch === '\\') {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      out += ch;
+      continue;
+    }
+    if (ch === '/' && next === '/') {
+      inLineComment = true;
+      i += 1;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      inBlockComment = true;
+      i += 1;
+      continue;
+    }
+    out += ch;
+  }
+
+  // Remove trailing commas before closing `}` or `]` outside strings.
+  let cleaned = '';
+  inString = false;
+  escaped = false;
+  for (let i = 0; i < out.length; i += 1) {
+    const ch = out[i];
+    if (inString) {
+      cleaned += ch;
+      if (escaped) escaped = false;
+      else if (ch === '\\') escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      cleaned += ch;
+      continue;
+    }
+    if (ch === ',') {
+      let j = i + 1;
+      while (j < out.length && /\s/.test(out[j])) j += 1;
+      if (out[j] === '}' || out[j] === ']') {
+        continue;
+      }
+    }
+    cleaned += ch;
+  }
+  return cleaned;
+}
+
+function atomicWriteWithBackup(filePath, content) {
+  const dir = path.dirname(filePath);
+  fs.mkdirSync(dir, { recursive: true });
+  if (fs.existsSync(filePath)) {
+    fs.copyFileSync(filePath, `${filePath}.bak`);
+  }
+  const tmpPath = path.join(dir, `.${path.basename(filePath)}.tmp-${process.pid}-${Date.now()}`);
+  try {
+    fs.writeFileSync(tmpPath, content, 'utf8');
+    fs.renameSync(tmpPath, filePath);
+  } catch (err) {
+    try {
+      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+    } catch {}
+    throw err;
+  }
 }
 
 function mergeJsonFile(filePath, mutator, dryRun) {
   let existing = {};
   try {
     if (fs.existsSync(filePath)) {
-      const raw = fs.readFileSync(filePath, 'utf8').trim();
+      const raw = stripJsonComments(fs.readFileSync(filePath, 'utf8')).trim();
       if (raw) {
         existing = JSON.parse(raw);
       }
     }
   } catch (err) {
     if (!dryRun) {
-      throw err;
+      throw new Error(
+        `Failed to parse existing config at ${filePath} (${err?.message || err}). Edit it manually or fix syntax before retrying.`
+      );
     }
   }
   const updated = mutator(existing);
   const formatted = `${JSON.stringify(updated, null, 2)}\n`;
   if (!dryRun) {
-    fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    fs.writeFileSync(filePath, formatted, 'utf8');
+    atomicWriteWithBackup(filePath, formatted);
   }
   return { filePath, content: formatted };
+}
+
+function isBtcTurkTomlSection(headerBody) {
+  const normalized = headerBody.trim();
+  return /^mcp_servers\.(?:"btcturk-global"|btcturk-global)(?:\.env)?$/.test(normalized);
 }
 
 function upsertCodexToml(filePath, entry, dryRun) {
@@ -143,9 +257,44 @@ function upsertCodexToml(filePath, entry, dryRun) {
       throw err;
     }
   }
-  const blockHeader = '[mcp_servers.btcturk-global]';
+
+  const lines = raw.split(/\r?\n/);
+  const kept = [];
+  let inTargetSection = false;
+  let pendingLeading = [];
+
+  for (const line of lines) {
+    const headerMatch = line.match(/^\s*\[([^\]]+)\]\s*(?:#.*)?$/);
+    if (headerMatch) {
+      if (isBtcTurkTomlSection(headerMatch[1])) {
+        inTargetSection = true;
+        pendingLeading = [];
+        continue;
+      }
+      if (inTargetSection) {
+        kept.push(...pendingLeading);
+        pendingLeading = [];
+        inTargetSection = false;
+      }
+      kept.push(line);
+      continue;
+    }
+
+    if (inTargetSection) {
+      if (/^\s*(?:#.*)?$/.test(line)) {
+        pendingLeading.push(line);
+      } else {
+        pendingLeading = [];
+      }
+      continue;
+    }
+
+    kept.push(line);
+  }
+
+  const cleanedRaw = kept.join('\n').trimEnd();
   const blockLines = [
-    blockHeader,
+    '[mcp_servers.btcturk-global]',
     `command = ${JSON.stringify(entry.command)}`,
     `args = [${entry.args.map((a) => JSON.stringify(a)).join(', ')}]`
   ];
@@ -156,14 +305,9 @@ function upsertCodexToml(filePath, entry, dryRun) {
     }
   }
   const newBlock = blockLines.join('\n');
-  const sectionRegex = /\[mcp_servers\.btcturk-global\][\s\S]*?(?=\n\[[^[]|\s*$)/g;
-  if (sectionRegex.test(raw)) {
-    raw = raw.replace(/\[mcp_servers\.btcturk-global(?:\.env)?\][\s\S]*?(?=\n\[(?!mcp_servers\.btcturk-global)|\s*$)/g, '').trimEnd();
-  }
-  const updated = `${raw ? `${raw.trimEnd()}\n\n` : ''}${newBlock}\n`;
+  const updated = `${cleanedRaw ? `${cleanedRaw}\n\n` : ''}${newBlock}\n`;
   if (!dryRun) {
-    fs.mkdirSync(path.dirname(filePath), { recursive: true });
-    fs.writeFileSync(filePath, updated, 'utf8');
+    atomicWriteWithBackup(filePath, updated);
   }
   return { filePath, content: updated };
 }

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { buildAuthHeaders, createStampGenerator } from './auth.mjs';
+import { buildAuthHeaders, createStampGenerator, defaultStampGenerator } from './auth.mjs';
 import { BtcTurkApiError, parseApiError } from './errors.mjs';
 import { SlidingWindowRateLimiter } from './rate-limiter.mjs';
 import { normalizeDecimalString, normalizePairSymbol, validateWithdrawalInput } from './validation.mjs';
@@ -89,6 +89,7 @@ export class BtcTurkGlobalClient {
    *   fetchImpl?: typeof globalThis.fetch,
    *   rateLimiter?: SlidingWindowRateLimiter,
    *   nowFn?: () => number,
+   *   nextStamp?: () => number,
    *   sleepFn?: (ms: number) => Promise<void>,
    *   maxGet429RetrySeconds?: number,
    *   requestTimeoutMs?: number
@@ -102,7 +103,7 @@ export class BtcTurkGlobalClient {
     this.maxGet429RetrySeconds = options.maxGet429RetrySeconds ?? 5;
     this.rateLimiter = options.rateLimiter ?? new SlidingWindowRateLimiter({ nowFn: this.nowFn, sleepFn: this.sleepFn });
     this.requestTimeoutMs = options.requestTimeoutMs ?? 15_000;
-    this.nextStamp = createStampGenerator(this.nowFn);
+    this.nextStamp = options.nextStamp ?? (options.nowFn ? createStampGenerator(this.nowFn) : defaultStampGenerator);
     this.exchangeInfoCache = null;
     this.exchangeInfoCachedAt = 0;
   }
@@ -183,6 +184,7 @@ export class BtcTurkGlobalClient {
     const timer = setTimeout(() => controller.abort(), this.requestTimeoutMs);
     let response;
     let headersReceivedAt;
+    let rawText;
     try {
       response = await this.fetchImpl(url, {
         method,
@@ -191,14 +193,13 @@ export class BtcTurkGlobalClient {
         signal: controller.signal
       });
       headersReceivedAt = this.nowFn();
+      rawText = await response.text();
     } catch (err) {
       const reason = err?.name === 'AbortError' ? `Request timed out after ${this.requestTimeoutMs}ms` : err?.message || String(err);
       throw new BtcTurkApiError(`Network error calling ${method} ${path}: ${reason}`, { status: 503, source: 'local' });
     } finally {
       clearTimeout(timer);
     }
-
-    const rawText = await response.text();
     let parsedBody = null;
     if (rawText) {
       try {

@@ -1,10 +1,12 @@
 #!/usr/bin/env node
+import fs from 'node:fs';
 import { startServer } from '../server/index.mjs';
 
 const args = process.argv.slice(2);
 
 if (args.includes('--version') || args.includes('-v')) {
-  process.stdout.write('btcturk-global-mcp 0.9.1\n');
+  const pkg = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  process.stdout.write(`btcturk-global-mcp ${pkg.version}\n`);
   process.exit(0);
 }
 

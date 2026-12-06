@@ -176,3 +176,49 @@ test('BtcTurkWebSocketClient handles multiple late socket errors after connect w
   assert.equal(client.lastError?.message, 'late error 2');
   serverSocket.destroy();
 });
+
+test('captureWebSocketSnapshot reports authenticated=false on failed 114 login and shares nextStamp', async () => {
+  const [clientSocket, serverSocket] = duplexPair();
+  let loginTimestamp = null;
+  serverSocket.on('data', (chunk) => {
+    const text = chunk.toString('utf8');
+    const keyMatch = text.match(/Sec-WebSocket-Key:\s*([^\r\n]+)/i);
+    if (keyMatch) {
+      const accept = createHash('sha1').update(`${keyMatch[1].trim()}${WS_GUID}`).digest('base64');
+      serverSocket.write(`HTTP/1.1 101 Switching Protocols\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+      return;
+    }
+    const { frames } = decodeMaskedClientFrames(chunk);
+    for (const frame of frames) {
+      if (frame.opcode === 0x1) {
+        const parsed = JSON.parse(frame.payload.toString('utf8'));
+        if (parsed[0] === 114) {
+          loginTimestamp = parsed[1].timestamp;
+          serverSocket.write(
+            encodeServerFrame(0x1, Buffer.from(JSON.stringify([114, { type: 114, ok: false, message: 'Invalid signature' }])))
+          );
+        }
+      }
+    }
+  });
+
+  let sharedCounter = 1_750_000_000_000;
+  const sharedNextStamp = () => ++sharedCounter;
+
+  const snap = await captureWebSocketSnapshot({
+    wsUrl: 'wss://ws.global.btcturk.com',
+    apiKey: 'pk_ws',
+    apiSecret: Buffer.from('ws_secret').toString('base64'),
+    nextStamp: sharedNextStamp,
+    authenticate: true,
+    durationMs: 260,
+    socketFactory: () => clientSocket
+  });
+  serverSocket.destroy();
+
+  assert.equal(snap.authRequested, true);
+  assert.equal(snap.authenticated, false);
+  assert.equal(snap.loginMessage, 'Invalid signature');
+  assert.equal(loginTimestamp, 1_750_000_000_001);
+  assert.equal(sharedNextStamp(), 1_750_000_000_002);
+});

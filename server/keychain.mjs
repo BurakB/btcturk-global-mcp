@@ -2,17 +2,30 @@ import { execFileSync } from 'node:child_process';
 
 const DEFAULT_SERVICE = 'btcturk-global-mcp';
 const DEFAULT_ACCOUNT = 'api-secret';
+const DEFAULT_EXEC_TIMEOUT_MS = 10_000;
 
-function isNotFoundError(err) {
-  const text = `${err?.message || ''}\n${err?.stderr?.toString?.() || ''}`.toLowerCase();
-  return (
-    text.includes('could not be found') ||
-    text.includes('item not found') ||
-    text.includes('errsecitemnotfound') ||
-    text.includes('not found') ||
-    err?.status === 44 || // macOS `security` exit code 44 = item not found
-    err?.status === 1
-  );
+function isNotFoundError(err, platform) {
+  const stderr = (err?.stderr?.toString?.() || '').trim();
+  const text = `${err?.message || ''}\n${stderr}`.toLowerCase();
+  if (platform === 'darwin') {
+    return (
+      err?.status === 44 || // macOS `security` exit code 44 = item not found
+      text.includes('errsecitemnotfound') ||
+      text.includes('the specified item could not be found in the keychain')
+    );
+  }
+  if (platform === 'linux') {
+    // `secret-tool lookup` exits 1 with empty stderr when key is absent; non-empty stderr indicates D-Bus/keyring error.
+    return (
+      (err?.status === 1 && stderr === '') ||
+      text.includes('no matching secret') ||
+      text.includes('secret not found')
+    );
+  }
+  if (platform === 'win32') {
+    return text.includes('0x80070490') || text.includes('element not found');
+  }
+  return false;
 }
 
 /**
@@ -25,7 +38,8 @@ function isNotFoundError(err) {
  *   platform?: string,
  *   execFileSyncImpl?: typeof execFileSync,
  *   service?: string,
- *   account?: string
+ *   account?: string,
+ *   timeoutMs?: number
  * }} [options]
  */
 export function createKeychain(options = {}) {
@@ -33,6 +47,7 @@ export function createKeychain(options = {}) {
   const runExec = options.execFileSyncImpl ?? execFileSync;
   const service = options.service ?? DEFAULT_SERVICE;
   const account = options.account ?? DEFAULT_ACCOUNT;
+  const timeoutMs = options.timeoutMs ?? DEFAULT_EXEC_TIMEOUT_MS;
 
   function isSupported() {
     return platform === 'darwin' || platform === 'linux' || platform === 'win32';
@@ -51,7 +66,7 @@ export function createKeychain(options = {}) {
         runExec(
           'security',
           ['-i'],
-          { input: script, stdio: ['pipe', 'pipe', 'pipe'] }
+          { input: script, stdio: ['pipe', 'pipe', 'pipe'], timeout: timeoutMs }
         );
         return true;
       }
@@ -60,7 +75,7 @@ export function createKeychain(options = {}) {
         runExec(
           'secret-tool',
           ['store', '--label=BtcTurk Global API Secret', 'service', service, 'account', account],
-          { input: clean, stdio: ['pipe', 'pipe', 'pipe'] }
+          { input: clean, stdio: ['pipe', 'pipe', 'pipe'], timeout: timeoutMs }
         );
         return true;
       }
@@ -78,7 +93,7 @@ export function createKeychain(options = {}) {
         runExec(
           'powershell.exe',
           ['-NoProfile', '-NonInteractive', '-Command', psScript],
-          { input: clean, stdio: ['pipe', 'pipe', 'pipe'] }
+          { input: clean, stdio: ['pipe', 'pipe', 'pipe'], timeout: timeoutMs }
         );
         return true;
       }
@@ -98,7 +113,7 @@ export function createKeychain(options = {}) {
         const out = runExec(
           'security',
           ['find-generic-password', '-s', service, '-a', account, '-w'],
-          { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
+          { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: timeoutMs }
         );
         return out.trim() || null;
       }
@@ -107,7 +122,7 @@ export function createKeychain(options = {}) {
         const out = runExec(
           'secret-tool',
           ['lookup', 'service', service, 'account', account],
-          { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
+          { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: timeoutMs }
         );
         return out.trim() || null;
       }
@@ -124,12 +139,12 @@ export function createKeychain(options = {}) {
         const out = runExec(
           'powershell.exe',
           ['-NoProfile', '-NonInteractive', '-Command', psScript],
-          { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
+          { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: timeoutMs }
         );
         return out.trim() || null;
       }
     } catch (err) {
-      if (isNotFoundError(err)) {
+      if (isNotFoundError(err, platform)) {
         return null;
       }
       throw new Error(`Failed reading secret from OS keychain: ${err?.message || err}`);
@@ -144,13 +159,15 @@ export function createKeychain(options = {}) {
     try {
       if (platform === 'darwin') {
         runExec('security', ['delete-generic-password', '-s', service, '-a', account], {
-          stdio: ['ignore', 'pipe', 'pipe']
+          stdio: ['ignore', 'pipe', 'pipe'],
+          timeout: timeoutMs
         });
         return true;
       }
       if (platform === 'linux') {
         runExec('secret-tool', ['clear', 'service', service, 'account', account], {
-          stdio: ['ignore', 'pipe', 'pipe']
+          stdio: ['ignore', 'pipe', 'pipe'],
+          timeout: timeoutMs
         });
         return true;
       }
@@ -163,12 +180,13 @@ export function createKeychain(options = {}) {
           '$vault.Remove($cred)'
         ].join('; ');
         runExec('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', psScript], {
-          stdio: ['ignore', 'pipe', 'pipe']
+          stdio: ['ignore', 'pipe', 'pipe'],
+          timeout: timeoutMs
         });
         return true;
       }
     } catch (err) {
-      if (isNotFoundError(err)) {
+      if (isNotFoundError(err, platform)) {
         return false;
       }
       throw err;
