@@ -448,7 +448,21 @@ function copyDirRecursive(src, dest) {
 function installAntigravityPlugin(pluginDir, credentialsFile, dryRun) {
   const localServerEntry = path.join(pluginDir, 'server', 'index.mjs');
   const entry = buildStdioServerEntry(credentialsFile, localServerEntry);
-  const mcpConfig = `${JSON.stringify({ mcpServers: { 'btcturk-global': entry } }, null, 2)}\n`;
+  const mcpConfig = `${JSON.stringify({ mcpServers: { spot: entry } }, null, 2)}\n`;
+  const specEntry = {
+    type: 'stdio',
+    command: 'node',
+    args: ['${PLUGIN_ROOT}/server/index.mjs'],
+    ...(entry.env ? { env: entry.env } : {})
+  };
+  const mcpJson = `${JSON.stringify(
+    {
+      $schema: 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json',
+      mcpServers: { spot: specEntry }
+    },
+    null,
+    2
+  )}\n`;
   if (!dryRun) {
     assertNotSymlink(pluginDir);
     fs.mkdirSync(pluginDir, { recursive: true });
@@ -466,9 +480,10 @@ function installAntigravityPlugin(pluginDir, credentialsFile, dryRun) {
         copyDirRecursive(srcDir, path.join(pluginDir, dirName));
       }
     }
+    atomicWriteWithBackup(path.join(pluginDir, 'mcp.json'), mcpJson);
     atomicWriteWithBackup(path.join(pluginDir, 'mcp_config.json'), mcpConfig);
   }
-  return { filePath: path.join(pluginDir, 'mcp_config.json'), content: mcpConfig };
+  return { filePath: path.join(pluginDir, 'mcp.json'), content: mcpJson };
 }
 
 async function readSecretFromStdin(stdin = process.stdin) {

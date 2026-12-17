@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "btcturk-global",
   "display_name": "BtcTurk Global Trading",
-  "version": "0.9.2",
+  "version": "0.9.3",
   "description": "Unofficial community plugin to trade spot markets, inspect order books, manage orders and balances, and stream realtime WebSocket events on BtcTurk Global.",
   "author": {
     "name": "BurakB",

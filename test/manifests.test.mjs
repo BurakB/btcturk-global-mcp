@@ -189,8 +189,13 @@ test('Universal installer writes self-contained Antigravity copy, user-level VS 
 
     // Antigravity plugin is self-contained with its own server/index.mjs and never touches config.json
     const agDir = path.join(tmpHome, '.gemini/config/plugins/btcturk-global');
+    const agMcpSpec = JSON.parse(fs.readFileSync(path.join(agDir, 'mcp.json'), 'utf8'));
+    assert.equal(agMcpSpec.$schema, 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json');
+    assert.equal(agMcpSpec.mcpServers.spot.type, 'stdio');
+    assert.equal(agMcpSpec.mcpServers.spot.command, 'node');
+    assert.equal(agMcpSpec.mcpServers.spot.args[0], '${PLUGIN_ROOT}/server/index.mjs');
     const agMcp = JSON.parse(fs.readFileSync(path.join(agDir, 'mcp_config.json'), 'utf8'));
-    assert.equal(agMcp.mcpServers['btcturk-global'].args[0], path.join(agDir, 'server', 'index.mjs'));
+    assert.equal(agMcp.mcpServers.spot.args[0], path.join(agDir, 'server', 'index.mjs'));
     assert.ok(fs.existsSync(path.join(agDir, 'server', 'index.mjs')));
     assert.ok(fs.existsSync(path.join(agDir, 'package.json')));
     assert.equal(fs.existsSync(path.join(tmpHome, '.gemini/config/config.json')), false);

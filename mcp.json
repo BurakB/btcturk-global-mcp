@@ -1,17 +1,10 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/mcp.schema.json",
   "mcpServers": {
-    "btcturk-global": {
+    "spot": {
       "type": "stdio",
       "command": "node",
-      "args": ["./server/index.mjs"],
-      "env": {
-        "BTCTURK_API_KEY": "${BTCTURK_API_KEY}",
-        "BTCTURK_API_SECRET": "${BTCTURK_API_SECRET}",
-        "BTCTURK_ALLOW_TRADING": "${BTCTURK_ALLOW_TRADING}",
-        "BTCTURK_ALLOW_WITHDRAWALS": "${BTCTURK_ALLOW_WITHDRAWALS}",
-        "BTCTURK_MAX_ORDER_NOTIONAL": "${BTCTURK_MAX_ORDER_NOTIONAL}"
-      }
+      "args": ["./server/index.mjs"]
     }
   }
 }
