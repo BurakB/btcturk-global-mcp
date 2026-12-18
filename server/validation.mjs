@@ -511,11 +511,11 @@ export function normalizePairSymbol(pairSymbol) {
 }
 
 /**
- * Validates order submission parameters against documented BtcTurk Global API rules and,
+ * Validates order submission parameters against documented BtcTurk API rules and,
  * when available, the live pair metadata from `/api/v2/server/exchangeinfo`.
  *
- * All errors thrown here carry `source: 'local'` and only use documented API codes where
- * the documentation defines an exact 1:1 condition.
+ * Stop orders (`stoplimit`, `stopmarket` with `stopPrice`) are rejected with `1134`
+ * on `'global'` and validated on `'kripto'`.
  *
  * @param {{
  *   pairSymbol: string,
@@ -523,12 +523,15 @@ export function normalizePairSymbol(pairSymbol) {
  *   orderMethod: string,
  *   quantity: string,
  *   price?: string,
+ *   stopPrice?: string,
  *   newOrderClientId?: string
  * }} input
  * @param {Record<string, any> | null} [symbolInfo]
+ * @param {{ platform?: 'global' | 'kripto' }} [options]
  */
-export function validateOrderInput(input, symbolInfo = null) {
+export function validateOrderInput(input, symbolInfo = null, options = {}) {
   const warnings = [];
+  const platform = options?.platform === 'kripto' ? 'kripto' : 'global';
 
   if (!isPlainObject(input)) {
     throw new BtcTurkApiError('Order payload must be a plain object.', { status: 400, source: 'local', code: 1000 });
@@ -569,19 +572,25 @@ export function validateOrderInput(input, symbolInfo = null) {
   }
 
   const orderMethod = typeof input.orderMethod === 'string' ? input.orderMethod.trim().toLowerCase() : '';
-  if (orderMethod === 'stoplimit' || orderMethod === 'stopmarket') {
+  const isStopMethod = orderMethod === 'stoplimit' || orderMethod === 'stopmarket';
+  if (isStopMethod && platform !== 'kripto') {
     throw new BtcTurkApiError(
-      `Order method "${orderMethod}" is not supported through the API (stop orders are website-only).`,
+      `Order method "${orderMethod}" is not supported on BtcTurk Global API (supported on BtcTurk Kripto only).`,
       { status: 400, source: 'local', code: 1134, apiMessage: 'ORDER_METHOD_NOT_SUPPORTED' }
     );
   }
-  if (orderMethod !== 'limit' && orderMethod !== 'market') {
-    throw new BtcTurkApiError('orderMethod must be "limit" or "market".', {
-      status: 400,
-      source: 'local',
-      code: 1134,
-      apiMessage: 'ORDER_METHOD_NOT_SUPPORTED'
-    });
+  if (orderMethod !== 'limit' && orderMethod !== 'market' && !isStopMethod) {
+    throw new BtcTurkApiError(
+      platform === 'kripto'
+        ? 'orderMethod must be "limit", "market", "stoplimit", or "stopmarket".'
+        : 'orderMethod must be "limit" or "market".',
+      {
+        status: 400,
+        source: 'local',
+        code: 1134,
+        apiMessage: 'ORDER_METHOD_NOT_SUPPORTED'
+      }
+    );
   }
 
   if (!isValidPositiveDecimalString(input.quantity)) {
@@ -592,17 +601,31 @@ export function validateOrderInput(input, symbolInfo = null) {
   }
   const normalizedQuantity = normalizeDecimalString(input.quantity);
 
+  const needsLimitPrice = orderMethod === 'limit' || orderMethod === 'stoplimit';
   let normalizedPrice = null;
-  if (orderMethod === 'limit') {
+  if (needsLimitPrice) {
     if (!isValidPositiveDecimalString(input.price)) {
       throw new BtcTurkApiError(
-        'price is required for limit orders as a positive decimal string matching ^\\d{1,12}(\\.\\d{1,16})?$.',
+        `price is required for ${orderMethod} orders as a positive decimal string matching ^\\d{1,12}(\\.\\d{1,16})?$.`,
         { status: 400, source: 'local', code: 1000, apiMessage: 'INVALID_MODEL', data: { price: ['INVALID_VALUE'] } }
       );
     }
     normalizedPrice = normalizeDecimalString(input.price);
   } else if (input.price !== undefined && input.price !== null && input.price !== '') {
-    warnings.push('price is ignored by BtcTurk Global API for market orders.');
+    warnings.push(`price is ignored by BtcTurk API for ${orderMethod} orders.`);
+  }
+
+  let normalizedStopPrice = null;
+  if (isStopMethod) {
+    if (!isValidPositiveDecimalString(input.stopPrice)) {
+      throw new BtcTurkApiError(
+        `stopPrice is required for ${orderMethod} orders as a positive decimal string matching ^\\d{1,12}(\\.\\d{1,16})?$.`,
+        { status: 400, source: 'local', code: 1000, apiMessage: 'INVALID_MODEL', data: { stopPrice: ['INVALID_VALUE'] } }
+      );
+    }
+    normalizedStopPrice = normalizeDecimalString(input.stopPrice);
+  } else if (input.stopPrice !== undefined && input.stopPrice !== null && input.stopPrice !== '') {
+    warnings.push(`stopPrice is ignored for ${orderMethod} orders.`);
   }
 
   if (input.newOrderClientId !== undefined && input.newOrderClientId !== null) {
@@ -625,10 +648,11 @@ export function validateOrderInput(input, symbolInfo = null) {
   }
 
   const normalizedPair = normalizePairSymbol(pairSymbol);
+  const isQuoteQuantity = (orderMethod === 'market' || orderMethod === 'stopmarket') && orderType === 'buy';
   let estimatedTotal = null;
-  if (orderMethod === 'limit') {
+  if (needsLimitPrice) {
     estimatedTotal = multiplyDecimals(normalizedPrice, normalizedQuantity);
-  } else if (orderMethod === 'market' && orderType === 'buy') {
+  } else if (isQuoteQuantity) {
     estimatedTotal = normalizedQuantity;
   }
   const appliedRules = {};
@@ -642,8 +666,8 @@ export function validateOrderInput(input, symbolInfo = null) {
     }
 
     if (Array.isArray(symbolInfo.orderMethods)) {
-      const expectedMethod = orderMethod.toUpperCase();
-      if (!symbolInfo.orderMethods.includes(expectedMethod)) {
+      const normalizedMethods = symbolInfo.orderMethods.map((m) => String(m).toLowerCase().replace(/_/g, ''));
+      if (!normalizedMethods.includes(orderMethod)) {
         throw new BtcTurkApiError(
           `Order method "${orderMethod}" is not allowed on ${symbolInfo.name}. Allowed: ${symbolInfo.orderMethods.join(', ')}.`,
           { status: 400, source: 'local', code: 1134, apiMessage: 'ORDER_METHOD_NOT_SUPPORTED' }
@@ -651,12 +675,18 @@ export function validateOrderInput(input, symbolInfo = null) {
       }
     }
 
-    const isMarketBuy = orderMethod === 'market' && orderType === 'buy';
-    const maxQtyDecimals = isMarketBuy ? symbolInfo.denominatorScale : symbolInfo.numeratorScale;
+    const maxQtyDecimals = isQuoteQuantity ? symbolInfo.denominatorScale : symbolInfo.numeratorScale;
     if (typeof maxQtyDecimals === 'number' && countDecimalPlaces(normalizedQuantity) > maxQtyDecimals) {
       throw new BtcTurkApiError(
-        `quantity "${normalizedQuantity}" has ${countDecimalPlaces(normalizedQuantity)} decimals, exceeding ${isMarketBuy ? 'denominatorScale (market buy quote amount)' : 'numeratorScale'} (${maxQtyDecimals}) for ${symbolInfo.name}.`,
+        `quantity "${normalizedQuantity}" has ${countDecimalPlaces(normalizedQuantity)} decimals, exceeding ${isQuoteQuantity ? `denominatorScale (${orderMethod} buy quote amount)` : 'numeratorScale'} (${maxQtyDecimals}) for ${symbolInfo.name}.`,
         { status: 400, source: 'local', code: 1127, apiMessage: 'FAILED_INVALID_QUANTITY_SCALE' }
+      );
+    }
+
+    if (isStopMethod && typeof symbolInfo.denominatorScale === 'number' && countDecimalPlaces(normalizedStopPrice) > symbolInfo.denominatorScale) {
+      throw new BtcTurkApiError(
+        `stopPrice "${normalizedStopPrice}" has ${countDecimalPlaces(normalizedStopPrice)} decimals, exceeding denominatorScale (${symbolInfo.denominatorScale}) for ${symbolInfo.name}.`,
+        { status: 400, source: 'local', code: 1128, apiMessage: 'FAILED_INVALID_STOP_PRICE_SCALE' }
       );
     }
 
@@ -664,7 +694,7 @@ export function validateOrderInput(input, symbolInfo = null) {
       ? symbolInfo.filters.find((f) => f.filterType === 'PRICE_FILTER') || symbolInfo.filters[0]
       : null;
 
-    if (orderMethod === 'limit') {
+    if (needsLimitPrice) {
       if (typeof symbolInfo.denominatorScale === 'number' && countDecimalPlaces(normalizedPrice) > symbolInfo.denominatorScale) {
         throw new BtcTurkApiError(
           `price "${normalizedPrice}" has ${countDecimalPlaces(normalizedPrice)} decimals, exceeding denominatorScale (${symbolInfo.denominatorScale}) for ${symbolInfo.name}.`,
@@ -707,10 +737,10 @@ export function validateOrderInput(input, symbolInfo = null) {
           { status: 400, source: 'local', code: 1123, apiMessage: 'FAILED_MIN_TOTAL_AMOUNT' }
         );
       }
-    } else if (isMarketBuy) {
+    } else if (isQuoteQuantity) {
       if (priceFilter?.minExchangeValue != null && compareDecimals(normalizedQuantity, priceFilter.minExchangeValue) < 0) {
         warnings.push(
-          `Market buy quantity (${normalizedQuantity} ${symbolInfo.denominator}) is below minExchangeValue (${priceFilter.minExchangeValue} ${symbolInfo.denominator}); the exchange may reject small orders.`
+          `${orderMethod} buy quantity (${normalizedQuantity} ${symbolInfo.denominator}) is below minExchangeValue (${priceFilter.minExchangeValue} ${symbolInfo.denominator}); the exchange may reject small orders.`
         );
       }
     }
@@ -718,7 +748,7 @@ export function validateOrderInput(input, symbolInfo = null) {
     appliedRules.pair = symbolInfo.name;
     appliedRules.numeratorScale = symbolInfo.numeratorScale;
     appliedRules.denominatorScale = symbolInfo.denominatorScale;
-    appliedRules.quantityAsset = isMarketBuy ? symbolInfo.denominator : symbolInfo.numerator;
+    appliedRules.quantityAsset = isQuoteQuantity ? symbolInfo.denominator : symbolInfo.numerator;
     appliedRules.orderMethods = symbolInfo.orderMethods;
     if (priceFilter) {
       appliedRules.minExchangeValue = priceFilter.minExchangeValue;
@@ -729,9 +759,11 @@ export function validateOrderInput(input, symbolInfo = null) {
 
   return {
     valid: true,
+    platform,
     normalizedPair,
     normalizedQuantity,
     ...(normalizedPrice !== null ? { normalizedPrice } : {}),
+    ...(normalizedStopPrice !== null ? { normalizedStopPrice } : {}),
     warnings,
     estimatedTotal,
     appliedRules
@@ -967,4 +999,154 @@ export function validateWithdrawalInput(input) {
     }
   }
   return true;
+}
+
+/**
+ * Validates BtcTurk Kripto Travel Rule crypto deposit declaration confirmation payload
+ * before issuing `POST /api/v1/crypto-deposit-declarations/confirm`.
+ *
+ * @param {{
+ *   cryptoDepositDeclarationId: number,
+ *   addressType: 'Exchange' | 'IndividualWallet',
+ *   isSelfSender: boolean,
+ *   exchangeId?: number,
+ *   exchangeOtherName?: string,
+ *   firstName?: string,
+ *   lastName?: string
+ * }} input
+ */
+export function validateDepositDeclarationInput(input) {
+  if (!isPlainObject(input)) {
+    throw new BtcTurkApiError('Deposit declaration payload must be a plain object.', {
+      status: 400,
+      source: 'local',
+      code: 1000,
+      apiMessage: 'INVALID_MODEL'
+    });
+  }
+  assertNoPrototypePollution(input, 'depositDeclaration');
+
+  const id = input.cryptoDepositDeclarationId;
+  if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0) {
+    throw new BtcTurkApiError('cryptoDepositDeclarationId must be a positive safe integer.', {
+      status: 400,
+      source: 'local',
+      code: 1038,
+      apiMessage: 'INVALID_REQUEST_ERROR'
+    });
+  }
+
+  if (input.addressType !== 'Exchange' && input.addressType !== 'IndividualWallet') {
+    throw new BtcTurkApiError('addressType must be "Exchange" or "IndividualWallet".', {
+      status: 400,
+      source: 'local',
+      code: 1038,
+      apiMessage: 'INVALID_REQUEST_ERROR'
+    });
+  }
+
+  if (typeof input.isSelfSender !== 'boolean') {
+    throw new BtcTurkApiError('isSelfSender must be a boolean.', {
+      status: 400,
+      source: 'local',
+      code: 1038,
+      apiMessage: 'INVALID_REQUEST_ERROR'
+    });
+  }
+
+  const hasExchangeId = input.exchangeId !== undefined && input.exchangeId !== null;
+  const rawExchangeOtherName = typeof input.exchangeOtherName === 'string' ? input.exchangeOtherName.trim() : '';
+  const hasExchangeOther = input.exchangeOtherName !== undefined && input.exchangeOtherName !== null && input.exchangeOtherName !== '';
+
+  if (input.addressType === 'Exchange') {
+    if (hasExchangeId && hasExchangeOther) {
+      throw new BtcTurkApiError('Provide either exchangeId OR exchangeOtherName (not both) when addressType is "Exchange".', {
+        status: 400,
+        source: 'local',
+        code: 1038,
+        apiMessage: 'INVALID_REQUEST_ERROR'
+      });
+    }
+    if (!hasExchangeId && !hasExchangeOther) {
+      throw new BtcTurkApiError('Either exchangeId or exchangeOtherName is required when addressType is "Exchange".', {
+        status: 400,
+        source: 'local',
+        code: 1038,
+        apiMessage: 'INVALID_REQUEST_ERROR'
+      });
+    }
+    if (hasExchangeId && (typeof input.exchangeId !== 'number' || !Number.isSafeInteger(input.exchangeId) || input.exchangeId <= 0)) {
+      throw new BtcTurkApiError('exchangeId must be a positive safe integer.', {
+        status: 400,
+        source: 'local',
+        code: 1038,
+        apiMessage: 'INVALID_REQUEST_ERROR'
+      });
+    }
+    if (hasExchangeOther) {
+      if (
+        typeof input.exchangeOtherName !== 'string' ||
+        !rawExchangeOtherName ||
+        rawExchangeOtherName.length > 100 ||
+        CONTROL_CHAR_REGEX.test(input.exchangeOtherName)
+      ) {
+        throw new BtcTurkApiError('exchangeOtherName must be a non-empty string (max 100 characters) without control characters.', {
+          status: 400,
+          source: 'local',
+          code: 1038,
+          apiMessage: 'INVALID_REQUEST_ERROR'
+        });
+      }
+    }
+  } else if (hasExchangeId || hasExchangeOther) {
+    throw new BtcTurkApiError('exchangeId and exchangeOtherName cannot be set when addressType is "IndividualWallet".', {
+      status: 400,
+      source: 'local',
+      code: 1038,
+      apiMessage: 'INVALID_REQUEST_ERROR'
+    });
+  }
+
+  let cleanFirstName;
+  let cleanLastName;
+  if (!input.isSelfSender) {
+    if (
+      typeof input.firstName !== 'string' ||
+      !input.firstName.trim() ||
+      input.firstName.trim().length > 100 ||
+      CONTROL_CHAR_REGEX.test(input.firstName)
+    ) {
+      throw new BtcTurkApiError('firstName is required when isSelfSender is false (max 100 characters).', {
+        status: 400,
+        source: 'local',
+        code: 1038,
+        apiMessage: 'INVALID_REQUEST_ERROR'
+      });
+    }
+    if (
+      typeof input.lastName !== 'string' ||
+      !input.lastName.trim() ||
+      input.lastName.trim().length > 100 ||
+      CONTROL_CHAR_REGEX.test(input.lastName)
+    ) {
+      throw new BtcTurkApiError('lastName is required when isSelfSender is false (max 100 characters).', {
+        status: 400,
+        source: 'local',
+        code: 1038,
+        apiMessage: 'INVALID_REQUEST_ERROR'
+      });
+    }
+    cleanFirstName = input.firstName.trim();
+    cleanLastName = input.lastName.trim();
+  }
+
+  return {
+    cryptoDepositDeclarationId: id,
+    addressType: input.addressType,
+    isSelfSender: input.isSelfSender,
+    ...(hasExchangeId ? { exchangeId: input.exchangeId } : {}),
+    ...(hasExchangeOther ? { exchangeOtherName: rawExchangeOtherName } : {}),
+    ...(cleanFirstName ? { firstName: cleanFirstName } : {}),
+    ...(cleanLastName ? { lastName: cleanLastName } : {})
+  };
 }

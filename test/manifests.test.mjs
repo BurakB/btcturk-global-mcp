@@ -84,13 +84,14 @@ test('All cross-platform JSON manifests parse cleanly and agree on server entryp
   }
 
   const rootPlugin = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'plugin.json'), 'utf8'));
-  assert.equal(rootPlugin.name, 'btcturk-global');
+  assert.equal(rootPlugin.name, 'btcturk-mcp');
   assert.equal(rootPlugin.suggestedPrompts.length, 3);
   assert.ok(fs.existsSync(path.join(REPO_ROOT, rootPlugin.logo)));
 
   const claudeMcp = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, '.mcp.json'), 'utf8'));
-  assert.equal(claudeMcp.mcpServers['btcturk-global'].args[0], '${CLAUDE_PLUGIN_ROOT:-.}/server/index.mjs');
-  assert.equal(claudeMcp.mcpServers['btcturk-global'].env.BTCTURK_API_KEY, '${BTCTURK_API_KEY:-}');
+  assert.equal(claudeMcp.mcpServers['btcturk-mcp'].args[0], '${CLAUDE_PLUGIN_ROOT:-.}/server/index.mjs');
+  assert.equal(claudeMcp.mcpServers['btcturk-mcp'].env.BTCTURK_API_KEY, '${BTCTURK_API_KEY:-}');
+  assert.equal(claudeMcp.mcpServers['btcturk-mcp'].env.BTCTURK_KRIPTO_API_KEY, '${BTCTURK_KRIPTO_API_KEY:-}');
 
   const mcpbManifest = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'manifest.json'), 'utf8'));
   assert.equal(mcpbManifest.icon, 'assets/logo.png');
@@ -98,7 +99,7 @@ test('All cross-platform JSON manifests parse cleanly and agree on server entryp
   assert.equal(pngBytes.subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
 
   const vscodeMcp = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, '.vscode/mcp.json'), 'utf8'));
-  assert.ok(vscodeMcp.servers['btcturk-global'], 'VS Code mcp.json must use top-level servers');
+  assert.ok(vscodeMcp.servers['btcturk-mcp'], 'VS Code mcp.json must use top-level servers');
 
   const geminiExt = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'gemini-extension.json'), 'utf8'));
   assert.equal(geminiExt.contextFileName, 'GEMINI.md');
@@ -133,7 +134,7 @@ test('Antigravity rules/AGENTS.md has no frontmatter and all skills have YAML fr
   const rulesText = fs.readFileSync(path.join(REPO_ROOT, 'rules/AGENTS.md'), 'utf8');
   assert.equal(rulesText.startsWith('---'), false, 'Antigravity plugin rules/AGENTS.md must not have frontmatter');
 
-  for (const skillName of ['btcturk-global-trading', 'btcturk-global-market-analysis', 'btcturk-global-setup']) {
+  for (const skillName of ['btcturk-trading', 'btcturk-market-analysis', 'btcturk-setup']) {
     const skillText = fs.readFileSync(path.join(REPO_ROOT, 'skills', skillName, 'SKILL.md'), 'utf8');
     assert.match(skillText, /^---\r?\nname:\s+\S+\r?\ndescription:\s+.+\r?\n---/s);
   }
@@ -142,7 +143,7 @@ test('Antigravity rules/AGENTS.md has no frontmatter and all skills have YAML fr
 test('packMcpb creates a valid ZIP archive containing manifest.json, assets/logo.png, and server/index.mjs', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'btcturk-mcpb-'));
   try {
-    const outFile = path.join(tmpDir, 'btcturk-global.mcpb');
+    const outFile = path.join(tmpDir, 'btcturk-mcp.mcpb');
     const res = packMcpb(outFile);
     assert.ok(res.fileCount >= 11);
     assert.ok(fs.existsSync(outFile));
@@ -154,7 +155,7 @@ test('packMcpb creates a valid ZIP archive containing manifest.json, assets/logo
     assert.ok(zipEntries.has('server/index.mjs'));
 
     const packedManifest = JSON.parse(zipEntries.get('manifest.json').toString('utf8'));
-    assert.equal(packedManifest.name, 'btcturk-global');
+    assert.equal(packedManifest.name, 'btcturk-mcp');
     assert.equal(zipEntries.get('assets/logo.png').subarray(0, 8).toString('hex'), '89504e470d0a1a0a');
     assert.ok(zipEntries.get('server/index.mjs').toString('utf8').length > 0);
   } finally {
@@ -172,7 +173,7 @@ test('Universal installer writes self-contained Antigravity copy, user-level VS 
     const ccOut = execFileSync(process.execPath, [installer, '--target', 'claude-code', '--home-dir', tmpHome], {
       encoding: 'utf8'
     });
-    assert.match(ccOut, /claude mcp add btcturk-global/);
+    assert.match(ccOut, /claude mcp add btcturk-mcp/);
     assert.equal(fs.existsSync(path.join(tmpHome, '.claude.json')), false);
 
     // Explicit --write-claude-json writes to tmpHome/.claude.json using process.execPath
@@ -180,15 +181,15 @@ test('Universal installer writes self-contained Antigravity copy, user-level VS 
       encoding: 'utf8'
     });
     const claudeCode = JSON.parse(fs.readFileSync(path.join(tmpHome, '.claude.json'), 'utf8'));
-    assert.ok(claudeCode.mcpServers['btcturk-global']);
-    assert.equal(claudeCode.mcpServers['btcturk-global'].command, process.execPath);
+    assert.ok(claudeCode.mcpServers['btcturk-mcp']);
+    assert.equal(claudeCode.mcpServers['btcturk-mcp'].command, process.execPath);
 
     for (const target of ['antigravity', 'claude-desktop', 'cursor', 'gemini', 'codex', 'vscode', 'zed']) {
       execFileSync(process.execPath, [installer, '--target', target, '--home-dir', tmpHome], { encoding: 'utf8' });
     }
 
     // Antigravity plugin is self-contained with its own server/index.mjs and never touches config.json
-    const agDir = path.join(tmpHome, '.gemini/config/plugins/btcturk-global');
+    const agDir = path.join(tmpHome, '.gemini/config/plugins/btcturk-mcp');
     const agMcpSpec = JSON.parse(fs.readFileSync(path.join(agDir, 'mcp.json'), 'utf8'));
     assert.equal(agMcpSpec.$schema, 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json');
     assert.equal(agMcpSpec.mcpServers.spot.type, 'stdio');
@@ -228,13 +229,13 @@ test('Universal installer writes self-contained Antigravity copy, user-level VS 
       else process.env.APPDATA = prevAppData;
     }
     const vscodeUserCfg = JSON.parse(fs.readFileSync(vscodeUserPath, 'utf8'));
-    assert.ok(vscodeUserCfg.servers['btcturk-global']);
+    assert.ok(vscodeUserCfg.servers['btcturk-mcp']);
 
     const codexToml = fs.readFileSync(path.join(tmpHome, '.codex/config.toml'), 'utf8');
-    assert.match(codexToml, /\[mcp_servers\.btcturk-global\]/);
+    assert.match(codexToml, /\[mcp_servers\.btcturk-mcp\]/);
 
     const zedSettings = JSON.parse(fs.readFileSync(path.join(tmpHome, '.config/zed/settings.json'), 'utf8'));
-    assert.ok(zedSettings.context_servers['btcturk-global']);
+    assert.ok(zedSettings.context_servers['btcturk-mcp']);
   } finally {
     fs.rmSync(tmpHome, { recursive: true, force: true });
   }
@@ -255,10 +256,10 @@ test('Installer handles JSONC with .bak backup, quoted Codex TOML sections, and 
     assert.equal(parsed.version, pkgVersion, `${rel} version must match package.json (${pkgVersion})`);
   }
 
-  const cliVersion = execFileSync(process.execPath, [path.join(REPO_ROOT, 'bin', 'btcturk-global-mcp.mjs'), '--version'], {
+  const cliVersion = execFileSync(process.execPath, [path.join(REPO_ROOT, 'bin', 'btcturk-mcp.mjs'), '--version'], {
     encoding: 'utf8'
   }).trim();
-  assert.equal(cliVersion, `btcturk-global-mcp ${pkgVersion}`);
+  assert.equal(cliVersion, `btcturk-mcp ${pkgVersion}`);
 
   const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'btcturk-upg-'));
   const installer = path.join(REPO_ROOT, 'bin', 'install.mjs');
@@ -275,7 +276,7 @@ test('Installer handles JSONC with .bak backup, quoted Codex TOML sections, and 
     assert.ok(fs.existsSync(`${zedPath}.bak`));
     const updatedZed = JSON.parse(fs.readFileSync(zedPath, 'utf8'));
     assert.equal(updatedZed.homepage, 'https://example.com//keep');
-    assert.ok(updatedZed.context_servers['btcturk-global']);
+    assert.ok(updatedZed.context_servers['btcturk-mcp']);
 
     // M17: Quoted Codex TOML sections + orphan .env + preserved comments on subsequent sections
     const codexPath = path.join(tmpHome, '.codex/config.toml');
@@ -283,11 +284,11 @@ test('Installer handles JSONC with .bak backup, quoted Codex TOML sections, and 
     fs.writeFileSync(
       codexPath,
       [
-        '[mcp_servers."btcturk-global"]',
+        '[mcp_servers."btcturk-mcp"]',
         'command = "node"',
         'args = ["/old/path"]',
         '',
-        '[mcp_servers."btcturk-global".env]',
+        '[mcp_servers."btcturk-mcp".env]',
         'OLD_VAR = "1"',
         '',
         '# Keep this comment for another server',
@@ -300,10 +301,10 @@ test('Installer handles JSONC with .bak backup, quoted Codex TOML sections, and 
     execFileSync(process.execPath, [installer, '--target', 'codex', '--home-dir', tmpHome], { encoding: 'utf8' });
     assert.ok(fs.existsSync(`${codexPath}.bak`));
     const updatedToml = fs.readFileSync(codexPath, 'utf8');
-    assert.equal(updatedToml.includes('"btcturk-global"'), false);
+    assert.equal(updatedToml.includes('"btcturk-mcp"'), false);
     assert.equal(updatedToml.includes('OLD_VAR'), false);
     assert.match(updatedToml, /# Keep this comment for another server\r?\n\[mcp_servers\.other\]/);
-    assert.match(updatedToml, /\[mcp_servers\.btcturk-global\]/);
+    assert.match(updatedToml, /\[mcp_servers\.btcturk-mcp\]/);
   } finally {
     fs.rmSync(tmpHome, { recursive: true, force: true });
   }
@@ -344,8 +345,37 @@ test('Installer supports --api-secret-stdin and BTCTURK_API_SECRET env, warns on
     assert.equal(stdinRun.status, 0, stdinRun.stderr);
     assert.equal(stdinRun.stderr.includes('Security warning'), false);
     const savedStdin = JSON.parse(fs.readFileSync(stdinCredsPath, 'utf8'));
-    assert.equal(savedStdin.apiKey, 'pk_from_stdin_1234');
-    assert.equal(savedStdin.apiSecret, 'c3RkaW5fc2VjcmV0X3ZhbHVl');
+    assert.equal(savedStdin.platforms?.global?.apiKey, 'pk_from_stdin_1234');
+    assert.equal(savedStdin.platforms?.global?.apiSecret, 'c3RkaW5fc2VjcmV0X3ZhbHVl');
+
+    // Configuring --platform kripto onto the same credentials file preserves platforms.global
+    const kriptoRun = spawnSync(
+      process.execPath,
+      [
+        installer,
+        '--target',
+        'print-config',
+        '--configure',
+        '--platform',
+        'kripto',
+        '--no-keychain',
+        '--api-key',
+        'pk_kripto_1234',
+        '--api-secret-stdin',
+        '--credentials-file',
+        stdinCredsPath
+      ],
+      {
+        input: 'a3JpcHRvX3NlY3JldF92YWx1ZQ==\n',
+        encoding: 'utf8',
+        env: { ...process.env, BTCTURK_DISABLE_KEYCHAIN: 'true', BTCTURK_KRIPTO_API_SECRET: '' }
+      }
+    );
+    assert.equal(kriptoRun.status, 0, kriptoRun.stderr);
+    const savedDual = JSON.parse(fs.readFileSync(stdinCredsPath, 'utf8'));
+    assert.equal(savedDual.platforms?.global?.apiKey, 'pk_from_stdin_1234');
+    assert.equal(savedDual.platforms?.kripto?.apiKey, 'pk_kripto_1234');
+    assert.equal(savedDual.platforms?.kripto?.apiSecret, 'a3JpcHRvX3NlY3JldF92YWx1ZQ==');
 
     // Printed claude-code snippet shell-quotes the credentials path containing spaces
     assert.ok(
@@ -387,7 +417,7 @@ test('Installer supports --api-secret-stdin and BTCTURK_API_SECRET env, warns on
     assert.equal(envRun.status, 0, envRun.stderr);
     assert.equal(envRun.stderr.includes('Security warning'), false);
     const savedEnv = JSON.parse(fs.readFileSync(envCredsPath, 'utf8'));
-    assert.equal(savedEnv.apiSecret, 'ZW52X3NlY3JldF92YWx1ZQ==');
+    assert.equal(savedEnv.platforms?.global?.apiSecret, 'ZW52X3NlY3JldF92YWx1ZQ==');
 
     // 4. Deprecated --api-secret CLI flag prints a stderr security warning
     const argvCredsPath = path.join(tmpDir, 'argv-creds.json');

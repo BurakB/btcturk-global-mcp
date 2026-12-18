@@ -9,6 +9,7 @@ import {
   cleanEnvValue,
   getDefaultCredentialsPath,
   maskApiKey,
+  normalizePlatform,
   parseMaxOrderNotional,
   saveCredentials
 } from '../server/config.mjs';
@@ -55,6 +56,9 @@ function parseBoolFlag(raw, defaultValue) {
 export function parseArgs(argv) {
   const opts = {
     target: 'print-config',
+    platform: 'global',
+    platformExplicit: false,
+    defaultPlatform: undefined,
     dryRun: false,
     configure: false,
     writeClaudeJson: false,
@@ -82,6 +86,17 @@ export function parseArgs(argv) {
     else if (arg === '--api-secret-stdin') opts.apiSecretStdin = true;
     else if (arg === '--target' && argv[i + 1]) opts.target = argv[++i];
     else if (arg.startsWith('--target=')) opts.target = arg.slice('--target='.length);
+    else if (arg === '--platform' && argv[i + 1]) {
+      opts.platform = argv[++i];
+      opts.platformExplicit = true;
+    } else if (arg.startsWith('--platform=')) {
+      opts.platform = arg.slice('--platform='.length);
+      opts.platformExplicit = true;
+    } else if (arg === '--default-platform' && argv[i + 1]) {
+      opts.defaultPlatform = argv[++i];
+    } else if (arg.startsWith('--default-platform=')) {
+      opts.defaultPlatform = arg.slice('--default-platform='.length);
+    }
     else if (arg === '--home-dir' && argv[i + 1]) {
       opts.homeDir = path.resolve(argv[++i]);
       opts.homeDirOverridden = true;
@@ -140,7 +155,7 @@ export function getPlatformConfigPath(target, homeDir, platform = process.platfo
     case 'gemini':
       return path.join(homeDir, '.gemini', 'settings.json');
     case 'antigravity':
-      return path.join(homeDir, '.gemini', 'config', 'plugins', 'btcturk-global');
+      return path.join(homeDir, '.gemini', 'config', 'plugins', 'btcturk-mcp');
     case 'codex':
       return path.join(homeDir, '.codex', 'config.toml');
     case 'windsurf':
@@ -359,7 +374,7 @@ function mergeJsonFile(filePath, mutator, dryRun) {
 
 function isBtcTurkTomlSection(headerBody) {
   const normalized = headerBody.trim();
-  return /^mcp_servers\.(?:"btcturk-global"|btcturk-global)(?:\.env)?$/.test(normalized);
+  return /^mcp_servers\.(?:"btcturk-mcp"|btcturk-mcp|"btcturk-global"|btcturk-global)(?:\.env)?$/.test(normalized);
 }
 
 function upsertCodexToml(filePath, entry, dryRun) {
@@ -409,12 +424,12 @@ function upsertCodexToml(filePath, entry, dryRun) {
 
   const cleanedRaw = kept.join('\n').trimEnd();
   const blockLines = [
-    '[mcp_servers.btcturk-global]',
+    '[mcp_servers.btcturk-mcp]',
     `command = ${JSON.stringify(entry.command)}`,
     `args = [${entry.args.map((a) => JSON.stringify(a)).join(', ')}]`
   ];
   if (entry.env && Object.keys(entry.env).length > 0) {
-    blockLines.push('[mcp_servers.btcturk-global.env]');
+    blockLines.push('[mcp_servers.btcturk-mcp.env]');
     for (const [k, v] of Object.entries(entry.env)) {
       blockLines.push(`${k} = ${JSON.stringify(v)}`);
     }
@@ -510,7 +525,26 @@ async function readSecretFromStdin(stdin = process.stdin) {
 }
 
 async function promptForCredentials(opts, env = process.env) {
-  let apiKey = opts.apiKey || cleanEnvValue(env.BTCTURK_API_KEY);
+  const targetPlatform = normalizePlatform(opts.platform);
+  if (!targetPlatform) {
+    throw new Error(`Invalid --platform "${opts.platform}": expected "global" or "kripto".`);
+  }
+  const normalizedDefaultPlatform = opts.defaultPlatform !== undefined
+    ? normalizePlatform(opts.defaultPlatform)
+    : undefined;
+  if (opts.defaultPlatform !== undefined && !normalizedDefaultPlatform) {
+    throw new Error(`Invalid --default-platform "${opts.defaultPlatform}": expected "global" or "kripto".`);
+  }
+
+  const isKripto = targetPlatform === 'kripto';
+  const envKeyVar = isKripto ? 'BTCTURK_KRIPTO_API_KEY' : 'BTCTURK_API_KEY';
+  const envSecretVar = isKripto ? 'BTCTURK_KRIPTO_API_SECRET' : 'BTCTURK_API_SECRET';
+  const portalUrl = isKripto
+    ? 'https://kripto.btcturk.com/hesap/api-erisimi'
+    : 'https://global.btcturk.com/account/api-access';
+  const platformTitle = isKripto ? 'BtcTurk Kripto' : 'BtcTurk Global';
+
+  let apiKey = opts.apiKey || cleanEnvValue(env[envKeyVar]);
   let apiSecret = opts.apiSecret;
   if (opts.apiSecretStdin) {
     if (opts.apiSecret) {
@@ -518,10 +552,10 @@ async function promptForCredentials(opts, env = process.env) {
     }
     apiSecret = await readSecretFromStdin();
     if (!apiKey) {
-      throw new Error('--api-key (or BTCTURK_API_KEY) is required when using --api-secret-stdin.');
+      throw new Error(`--api-key (or ${envKeyVar}) is required when using --api-secret-stdin.`);
     }
   } else if (!apiSecret) {
-    apiSecret = cleanEnvValue(env.BTCTURK_API_SECRET);
+    apiSecret = cleanEnvValue(env[envSecretVar]);
   }
 
   let allowTrading = opts.allowTrading ?? true;
@@ -531,12 +565,12 @@ async function promptForCredentials(opts, env = process.env) {
   if (!apiKey || !apiSecret) {
     const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
     try {
-      process.stdout.write('\nCreate an API key at: https://global.btcturk.com/account/api-access\n');
+      process.stdout.write(`\nCreate a ${platformTitle} API key at: ${portalUrl}\n`);
       if (!apiKey) {
-        apiKey = (await rl.question('BtcTurk Global API Public Key (X-PCK): ')).trim();
+        apiKey = (await rl.question(`${platformTitle} API Public Key (X-PCK): `)).trim();
       }
       if (!apiSecret) {
-        apiSecret = (await rl.question('BtcTurk Global API Secret (Base64): ')).trim();
+        apiSecret = (await rl.question(`${platformTitle} API Secret (Base64): `)).trim();
       }
       if (opts.allowTrading === undefined) {
         const ans = (await rl.question('Enable live order placement/cancellation? [Y/n]: ')).trim().toLowerCase();
@@ -558,13 +592,21 @@ async function promptForCredentials(opts, env = process.env) {
     parseMaxOrderNotional(maxOrderNotional);
   }
 
-  return { apiKey, apiSecret, allowTrading, allowWithdrawals, maxOrderNotional };
+  return {
+    platform: targetPlatform,
+    ...(normalizedDefaultPlatform ? { defaultPlatform: normalizedDefaultPlatform } : {}),
+    apiKey,
+    apiSecret,
+    allowTrading,
+    allowWithdrawals,
+    maxOrderNotional
+  };
 }
 
 function printHelp() {
   process.stdout.write(
     [
-      'BtcTurk Global Universal Installer',
+      'BtcTurk MCP Universal Installer (Global & Kripto)',
       '',
       'Usage:',
       '  node ./bin/install.mjs --target <platform> [options]',
@@ -572,7 +614,9 @@ function printHelp() {
       `Supported targets:\n  ${SUPPORTED_TARGETS.join(', ')}`,
       '',
       'Options:',
-      '  --configure                    Save API key/secret (OS keychain preferred, 0600 JSON fallback; reads BTCTURK_API_SECRET env if set)',
+      '  --configure                    Save API key/secret (OS keychain preferred, 0600 JSON fallback)',
+      '  --platform <global|kripto>     Platform for --configure (default: global)',
+      '  --default-platform <plat>      Set defaultPlatform in credentials.json (global or kripto)',
       '  --no-keychain                  Store API secret in 0600 credentials JSON instead of OS keychain',
       '  --api-key <key>                Provide public API key non-interactively',
       '  --api-secret-stdin             Read Base64 API secret from piped non-TTY stdin (recommended over --api-secret)',
@@ -635,13 +679,13 @@ async function main() {
   if (opts.target === 'print-config') {
     const snippet = {
       mcpServers: {
-        'btcturk-global': entry
+        'btcturk-mcp': entry
       }
     };
     process.stdout.write('# Standard MCP Config (Claude Desktop, Claude Code, Cursor, Windsurf, Gemini CLI, Cline)\n');
     process.stdout.write(`${JSON.stringify(snippet, null, 2)}\n\n`);
     process.stdout.write('# VS Code / GitHub Copilot User mcp.json\n');
-    process.stdout.write(`${JSON.stringify({ servers: { 'btcturk-global': { type: 'stdio', ...entry } } }, null, 2)}\n\n`);
+    process.stdout.write(`${JSON.stringify({ servers: { 'btcturk-mcp': { type: 'stdio', ...entry } } }, null, 2)}\n\n`);
     process.stdout.write('# Claude Code / Cowork plugin install\n');
     process.stdout.write(`claude --plugin-dir ${shellQuote(REPO_ROOT)}\n`);
     return;
@@ -652,7 +696,7 @@ async function main() {
       ? Object.entries(entry.env).map(([k, v]) => `-e ${k}=${shellQuote(v)}`).join(' ')
       : '';
     process.stdout.write('# Recommended non-destructive setup for Claude Code / Cowork:\n');
-    process.stdout.write(`claude mcp add btcturk-global ${envFlags ? `${envFlags} ` : ''}-- node ${shellQuote(SERVER_ENTRY)}\n`);
+    process.stdout.write(`claude mcp add btcturk-mcp ${envFlags ? `${envFlags} ` : ''}-- node ${shellQuote(SERVER_ENTRY)}\n`);
     process.stdout.write(`# Or load the full plugin directly:\nclaude --plugin-dir ${shellQuote(REPO_ROOT)}\n`);
     process.stdout.write('# (Pass --write-claude-json if you explicitly want this script to edit ~/.claude.json directly.)\n');
     return;
@@ -672,7 +716,7 @@ async function main() {
         ...curr,
         servers: {
           ...(curr.servers || {}),
-          'btcturk-global': { type: 'stdio', ...entry }
+          'btcturk-mcp': { type: 'stdio', ...entry }
         }
       }),
       opts.dryRun
@@ -684,7 +728,7 @@ async function main() {
         ...curr,
         context_servers: {
           ...(curr.context_servers || {}),
-          'btcturk-global': entry
+          'btcturk-mcp': entry
         }
       }),
       opts.dryRun
@@ -696,7 +740,7 @@ async function main() {
         ...curr,
         mcpServers: {
           ...(curr.mcpServers || {}),
-          'btcturk-global': entry
+          'btcturk-mcp': entry
         }
       }),
       opts.dryRun
@@ -707,7 +751,7 @@ async function main() {
     process.stdout.write(`[dry-run] Target "${opts.target}" -> ${result.filePath}\n`);
     process.stdout.write(result.content);
   } else {
-    process.stdout.write(`Installed "btcturk-global" for "${opts.target}" at ${result.filePath}\n`);
+    process.stdout.write(`Installed "btcturk-mcp" for "${opts.target}" at ${result.filePath}\n`);
   }
 }
 
@@ -723,9 +767,13 @@ if (typeof process !== 'undefined' && Array.isArray(process.argv) && process.arg
 
 if (isDirectRun) {
   main().catch((err) => {
-    const secret = (process.env.BTCTURK_API_SECRET || '').trim();
-    const raw = String(err?.message || err || 'unknown error');
-    const safe = secret ? raw.split(secret).join('[REDACTED]') : raw;
+    let safe = String(err?.message || err || 'unknown error');
+    for (const rawSecret of [process.env.BTCTURK_API_SECRET, process.env.BTCTURK_KRIPTO_API_SECRET]) {
+      const secret = (rawSecret || '').trim();
+      if (secret) {
+        safe = safe.split(secret).join('[REDACTED]');
+      }
+    }
     process.stderr.write(`Installer error: ${safe}\n`);
     process.exitCode = 1;
   });

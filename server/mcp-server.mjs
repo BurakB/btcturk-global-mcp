@@ -12,7 +12,7 @@ const SUPPORTED_PROTOCOL_VERSIONS = [
 ];
 
 const SERVER_INFO = {
-  name: 'btcturk-global-mcp',
+  name: 'btcturk-mcp',
   version: PKG_VERSION
 };
 
@@ -107,7 +107,7 @@ export function startMcpStdioServer({
     output.on('error', (err) => {
       outputClosed = true;
       if (err?.code !== 'EPIPE') {
-        errOutput.write(`[btcturk-global-mcp] Output stream error: ${sanitizeLogToken(err?.code || 'ERR_STREAM')}\n`);
+        errOutput.write(`[btcturk-mcp] Output stream error: ${sanitizeLogToken(err?.code || 'ERR_STREAM')}\n`);
       }
     });
   }
@@ -236,7 +236,7 @@ export function startMcpStdioServer({
               payload = toolErr.toJSON();
             } else {
               errOutput.write(
-                `[btcturk-global-mcp] Unexpected error executing tool ${sanitizeLogToken(toolName)}: ${sanitizeLogToken(toolErr?.name || 'Error')}\n`
+                `[btcturk-mcp] Unexpected error executing tool ${sanitizeLogToken(toolName)}: ${sanitizeLogToken(toolErr?.name || 'Error')}\n`
               );
               payload = { error: true, source: 'local', message: 'Internal tool error' };
             }
@@ -293,7 +293,7 @@ export function startMcpStdioServer({
       }
     } catch (err) {
       errOutput.write(
-        `[btcturk-global-mcp] Internal error handling ${sanitizeLogToken(method)}: ${sanitizeLogToken(err?.name || 'Error')}\n`
+        `[btcturk-mcp] Internal error handling ${sanitizeLogToken(method)}: ${sanitizeLogToken(err?.name || 'Error')}\n`
       );
       return makeError(id, -32603, 'Internal error');
     }
@@ -306,7 +306,7 @@ export function startMcpStdioServer({
         return;
       }
       if (parsed.length > maxBatchSize) {
-        errOutput.write(`[btcturk-global-mcp] Batch size ${parsed.length} exceeds maximum ${maxBatchSize}\n`);
+        errOutput.write(`[btcturk-mcp] Batch size ${parsed.length} exceeds maximum ${maxBatchSize}\n`);
         writeMessage(makeError(null, -32600, `Invalid Request: batch size exceeds maximum of ${maxBatchSize}`));
         return;
       }
@@ -334,14 +334,14 @@ export function startMcpStdioServer({
     try {
       parsed = JSON.parse(trimmed);
     } catch (err) {
-      errOutput.write(`[btcturk-global-mcp] Parse error: ${sanitizeLogToken(err?.message || 'Invalid JSON')}\n`);
+      errOutput.write(`[btcturk-mcp] Parse error: ${sanitizeLogToken(err?.message || 'Invalid JSON')}\n`);
       writeMessage(makeError(null, -32700, 'Parse error'));
       return;
     }
 
     const pending = dispatchParsed(parsed)
       .catch((err) => {
-        errOutput.write(`[btcturk-global-mcp] Unhandled request error: ${sanitizeLogToken(err?.name || 'Error')}\n`);
+        errOutput.write(`[btcturk-mcp] Unhandled request error: ${sanitizeLogToken(err?.name || 'Error')}\n`);
       })
       .finally(() => {
         inFlight.delete(pending);
@@ -356,7 +356,7 @@ export function startMcpStdioServer({
   let closeNotified = false;
 
   function emitOversizedLineError() {
-    errOutput.write(`[btcturk-global-mcp] Incoming JSON-RPC line exceeded maximum size of ${maxLineBytes} bytes\n`);
+    errOutput.write(`[btcturk-mcp] Incoming JSON-RPC line exceeded maximum size of ${maxLineBytes} bytes\n`);
     writeMessage(makeError(null, -32600, `Invalid Request: message exceeds maximum size of ${maxLineBytes} bytes`));
   }
 
@@ -475,7 +475,7 @@ export function startMcpStdioServer({
   }
 
   function onInputError(err) {
-    errOutput.write(`[btcturk-global-mcp] Input stream error: ${sanitizeLogToken(err?.code || 'ERR_INPUT')}\n`);
+    errOutput.write(`[btcturk-mcp] Input stream error: ${sanitizeLogToken(err?.code || 'ERR_INPUT')}\n`);
     pendingChunks = [];
     pendingBytes = 0;
     finalizeClose();

@@ -2,21 +2,40 @@ import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { defaultKeychain } from './keychain.mjs';
+import { createKeychain, defaultKeychain, getKeychainAccount } from './keychain.mjs';
+
+export const SUPPORTED_PLATFORMS = ['global', 'kripto'];
+export const DEFAULT_PLATFORM = 'global';
 
 export const DEFAULT_REST_BASE_URL = 'https://api.global.btcturk.com';
 export const DEFAULT_WS_URL = 'wss://ws.global.btcturk.com';
+export const DEFAULT_KRIPTO_REST_BASE_URL = 'https://api.btcturk.com';
+export const DEFAULT_KRIPTO_GRAPH_BASE_URL = 'https://graph-api.btcturk.com';
+export const DEFAULT_KRIPTO_WS_URL = 'wss://ws-feed-pro.btcturk.com';
 
 const QUOTE_SYMBOL_PATTERN = /^[A-Z0-9]{1,16}$/;
 const POSITIVE_ZERO_PATTERN = /^0+(\.0+)?$/;
 
 /**
- * Returns the default path for locally stored BtcTurk Global API credentials.
+ * Normalizes and validates a BtcTurk platform identifier (`'global'` or `'kripto'`).
+ * @param {unknown} raw
+ * @returns {'global' | 'kripto' | null}
+ */
+export function normalizePlatform(raw) {
+  if (typeof raw !== 'string') {
+    return null;
+  }
+  const lower = raw.trim().toLowerCase();
+  return SUPPORTED_PLATFORMS.includes(lower) ? /** @type {'global' | 'kripto'} */ (lower) : null;
+}
+
+/**
+ * Returns the default path for locally stored BtcTurk API credentials.
  * @param {string} [homeDir]
  * @returns {string}
  */
 export function getDefaultCredentialsPath(homeDir = os.homedir()) {
-  return path.join(homeDir, '.config', 'btcturk-global', 'credentials.json');
+  return path.join(homeDir, '.config', 'btcturk', 'credentials.json');
 }
 
 /**
@@ -286,37 +305,29 @@ function assertNotSymlinkPath(targetPath, actionLabel) {
   }
 }
 
-/**
- * Loads runtime configuration from environment variables, OS keychain (when configured),
- * and optional credentials file. Never mixes an env key with a file secret (or vice versa):
- * mismatched pairs fail loudly via `credentialError`.
- *
- * @param {Record<string, string | undefined>} [env]
- * @param {{ keychain?: ReturnType<import('./keychain.mjs').createKeychain>, platform?: string }} [options]
- */
-export function loadConfig(env = process.env, options = {}) {
-  const platform = options.platform ?? process.platform;
-  const credentialsFile = cleanEnvValue(env.BTCTURK_CREDENTIALS_FILE) || getDefaultCredentialsPath();
-  const { creds: fileCreds, fileMode, error: fileReadError } = readCredentialsFileSafe(credentialsFile);
-  const disableKeychain = parseOptionalBool(env.BTCTURK_DISABLE_KEYCHAIN) === true;
-  const keychain = options.keychain ?? defaultKeychain;
-
-  const envApiKey = cleanEnvValue(env.BTCTURK_API_KEY);
-  const envApiSecret = cleanEnvValue(env.BTCTURK_API_SECRET);
-
+function resolvePlatformCredentials({
+  platformLabel,
+  envKeyName,
+  envSecretName,
+  envApiKey,
+  envApiSecret,
+  fileEntry,
+  legacyFlatEntry,
+  credentialsFile,
+  disableKeychain,
+  keychain,
+  fallbackKeychain,
+  configureFlag
+}) {
   let apiKey = '';
   let apiSecret = '';
   let credentialSource = 'none';
   let credentialError = null;
-  let configError = null;
   let secretStorage = 'none';
-  const warnings = [];
 
-  if (fileReadError) {
-    configError = fileReadError;
-    credentialSource = 'error';
-    credentialError = fileReadError;
-  } else if (envApiKey || envApiSecret) {
+  const activeEntry = fileEntry ?? legacyFlatEntry ?? null;
+
+  if (envApiKey || envApiSecret) {
     if (envApiKey && envApiSecret) {
       apiKey = envApiKey;
       apiSecret = envApiSecret;
@@ -325,20 +336,23 @@ export function loadConfig(env = process.env, options = {}) {
     } else {
       credentialSource = 'error';
       credentialError =
-        'Incomplete credentials in environment: set BOTH BTCTURK_API_KEY and BTCTURK_API_SECRET together (refusing to mix environment and credentials file).';
+        `Incomplete ${platformLabel} credentials in environment: set BOTH ${envKeyName} and ${envSecretName} together (refusing to mix environment and credentials file).`;
     }
-  } else if (fileCreds) {
-    const fileApiKey = cleanEnvValue(fileCreds.apiKey);
-    const fileApiSecret = cleanEnvValue(fileCreds.apiSecret);
-    const usesKeychain = fileCreds.secretStorage === 'keychain' && !fileApiSecret;
+  } else if (activeEntry && typeof activeEntry === 'object') {
+    const fileApiKey = cleanEnvValue(activeEntry.apiKey);
+    const fileApiSecret = cleanEnvValue(activeEntry.apiSecret);
+    const usesKeychain = activeEntry.secretStorage === 'keychain' && !fileApiSecret;
 
     if (usesKeychain) {
       if (disableKeychain) {
         credentialSource = 'error';
-        credentialError = 'Credentials file specifies OS keychain storage, but BTCTURK_DISABLE_KEYCHAIN=true is set.';
+        credentialError = `Credentials file specifies OS keychain storage for ${platformLabel}, but BTCTURK_DISABLE_KEYCHAIN=true is set.`;
       } else {
         try {
-          const keychainSecret = cleanEnvValue(keychain.loadSecret());
+          let keychainSecret = cleanEnvValue(keychain.loadSecret());
+          if (!keychainSecret && legacyFlatEntry && fallbackKeychain) {
+            keychainSecret = cleanEnvValue(fallbackKeychain.loadSecret());
+          }
           if (fileApiKey && keychainSecret) {
             apiKey = fileApiKey;
             apiSecret = keychainSecret;
@@ -346,11 +360,11 @@ export function loadConfig(env = process.env, options = {}) {
             secretStorage = 'keychain';
           } else {
             credentialSource = 'error';
-            credentialError = `Credentials file (${credentialsFile}) expects secret in OS keychain, but no matching secret was found. Run: node ./bin/install.mjs --configure`;
+            credentialError = `Credentials file (${credentialsFile}) expects ${platformLabel} secret in OS keychain, but no matching secret was found. Run: node ./bin/install.mjs ${configureFlag}`;
           }
         } catch (err) {
           credentialSource = 'error';
-          credentialError = `Failed loading API secret from OS keychain: ${err?.message || err}`;
+          credentialError = `Failed loading ${platformLabel} API secret from OS keychain: ${err?.message || err}`;
         }
       }
     } else if (fileApiKey && fileApiSecret) {
@@ -360,16 +374,119 @@ export function loadConfig(env = process.env, options = {}) {
       secretStorage = 'file';
     } else if (fileApiKey || fileApiSecret) {
       credentialSource = 'error';
-      credentialError = `Incomplete credentials in ${credentialsFile}: both apiKey and apiSecret must be present.`;
+      credentialError = `Incomplete ${platformLabel} credentials in ${credentialsFile}: both apiKey and apiSecret must be present.`;
     }
   }
 
-  // On POSIX, tighten or warn if a credentials file containing a plaintext secret is group/other-accessible.
-  const hasPlaintextFileSecret = Boolean(fileCreds && cleanEnvValue(fileCreds.apiSecret));
+  return { apiKey, apiSecret, credentialSource, credentialError, secretStorage };
+}
+
+/**
+ * Loads runtime configuration for both BtcTurk Global and BtcTurk Kripto from
+ * environment variables, OS keychain (when configured), and optional credentials file.
+ * Never mixes an env key with a file secret (or vice versa): mismatched pairs fail loudly.
+ *
+ * @param {Record<string, string | undefined>} [env]
+ * @param {{
+ *   keychain?: ReturnType<import('./keychain.mjs').createKeychain>,
+ *   kriptoKeychain?: ReturnType<import('./keychain.mjs').createKeychain>,
+ *   platform?: string
+ * }} [options]
+ */
+export function loadConfig(env = process.env, options = {}) {
+  const hostPlatform = options.platform ?? process.platform;
+  const credentialsFile = cleanEnvValue(env.BTCTURK_CREDENTIALS_FILE) || getDefaultCredentialsPath();
+  const { creds: fileCreds, fileMode, error: fileReadError } = readCredentialsFileSafe(credentialsFile);
+  const disableKeychain = parseOptionalBool(env.BTCTURK_DISABLE_KEYCHAIN) === true;
+
+  const globalKeychain = options.keychain ?? createKeychain({ platform: hostPlatform, account: getKeychainAccount('global') });
+  const kriptoKeychain = options.kriptoKeychain ?? options.keychain ?? createKeychain({ platform: hostPlatform, account: getKeychainAccount('kripto') });
+  const legacyDefaultKeychain = options.keychain ? null : defaultKeychain;
+
+  const envDefaultPlatformRaw = cleanEnvValue(env.BTCTURK_PLATFORM);
+  const fileDefaultPlatformRaw = typeof fileCreds?.defaultPlatform === 'string' ? fileCreds.defaultPlatform.trim() : '';
+  let defaultPlatform = DEFAULT_PLATFORM;
+  let configError = fileReadError || null;
+  let platformConfigError = null;
+  const warnings = [];
+
+  if (envDefaultPlatformRaw) {
+    const normalized = normalizePlatform(envDefaultPlatformRaw);
+    if (!normalized) {
+      platformConfigError = `Invalid BTCTURK_PLATFORM "${envDefaultPlatformRaw}": expected "global" or "kripto"; failing closed to "global".`;
+      configError = configError || platformConfigError;
+      warnings.push(platformConfigError);
+    } else {
+      defaultPlatform = normalized;
+    }
+  } else if (fileDefaultPlatformRaw) {
+    const normalized = normalizePlatform(fileDefaultPlatformRaw);
+    if (!normalized) {
+      platformConfigError = `Invalid defaultPlatform "${fileDefaultPlatformRaw}" in ${credentialsFile}: expected "global" or "kripto"; failing closed to "global".`;
+      configError = configError || platformConfigError;
+      warnings.push(platformConfigError);
+    } else {
+      defaultPlatform = normalized;
+    }
+  }
+
+  const hasLegacyFlat = Boolean(
+    fileCreds &&
+    !fileCreds.platforms &&
+    (cleanEnvValue(fileCreds.apiKey) || cleanEnvValue(fileCreds.apiSecret) || fileCreds.secretStorage)
+  );
+  const globalFileEntry = fileCreds?.platforms?.global ?? null;
+  const kriptoFileEntry = fileCreds?.platforms?.kripto ?? null;
+
+  let globalCreds;
+  let kriptoCreds;
+  if (fileReadError) {
+    globalCreds = { apiKey: '', apiSecret: '', credentialSource: 'error', credentialError: fileReadError, secretStorage: 'none' };
+    kriptoCreds = { apiKey: '', apiSecret: '', credentialSource: 'error', credentialError: fileReadError, secretStorage: 'none' };
+  } else {
+    globalCreds = resolvePlatformCredentials({
+      platformLabel: 'BtcTurk Global',
+      envKeyName: 'BTCTURK_API_KEY',
+      envSecretName: 'BTCTURK_API_SECRET',
+      envApiKey: cleanEnvValue(env.BTCTURK_API_KEY),
+      envApiSecret: cleanEnvValue(env.BTCTURK_API_SECRET),
+      fileEntry: globalFileEntry,
+      legacyFlatEntry: hasLegacyFlat ? fileCreds : null,
+      credentialsFile,
+      disableKeychain,
+      keychain: globalKeychain,
+      fallbackKeychain: legacyDefaultKeychain,
+      configureFlag: '--configure --platform global'
+    });
+    kriptoCreds = resolvePlatformCredentials({
+      platformLabel: 'BtcTurk Kripto',
+      envKeyName: 'BTCTURK_KRIPTO_API_KEY',
+      envSecretName: 'BTCTURK_KRIPTO_API_SECRET',
+      envApiKey: cleanEnvValue(env.BTCTURK_KRIPTO_API_KEY),
+      envApiSecret: cleanEnvValue(env.BTCTURK_KRIPTO_API_SECRET),
+      fileEntry: kriptoFileEntry,
+      legacyFlatEntry: null,
+      credentialsFile,
+      disableKeychain,
+      keychain: kriptoKeychain,
+      fallbackKeychain: null,
+      configureFlag: '--configure --platform kripto'
+    });
+  }
+
+  // On POSIX, tighten or warn if a credentials file containing any plaintext secret is group/other-accessible.
+  const hasPlaintextFileSecret = Boolean(
+    fileCreds &&
+    (
+      cleanEnvValue(fileCreds.apiSecret) ||
+      cleanEnvValue(fileCreds.platforms?.global?.apiSecret) ||
+      cleanEnvValue(fileCreds.platforms?.kripto?.apiSecret)
+    )
+  );
   if (
-    (secretStorage === 'file' || hasPlaintextFileSecret) &&
+    (globalCreds.secretStorage === 'file' || kriptoCreds.secretStorage === 'file' || hasPlaintextFileSecret) &&
     fileMode !== null &&
-    (platform === 'darwin' || platform === 'linux') &&
+    (hostPlatform === 'darwin' || hostPlatform === 'linux') &&
     (fileMode & 0o077) !== 0
   ) {
     const modeOctal = `0${(fileMode & 0o777).toString(8)}`;
@@ -425,11 +542,12 @@ export function loadConfig(env = process.env, options = {}) {
   const rawMaxNotional = envMaxNotional || (hasFileMaxNotional ? fileCreds.maxOrderNotional : '');
 
   let maxOrderNotional = null;
+  let capErrMsg = null;
   if (rawMaxNotional !== '') {
     try {
       maxOrderNotional = parseMaxOrderNotional(rawMaxNotional);
     } catch (err) {
-      const capErrMsg = `Invalid BTCTURK_MAX_ORDER_NOTIONAL: ${err?.message || err}`;
+      capErrMsg = `Invalid BTCTURK_MAX_ORDER_NOTIONAL: ${err?.message || err}`;
       maxOrderNotional = {
         raw: String(rawMaxNotional),
         default: '0',
@@ -437,60 +555,118 @@ export function loadConfig(env = process.env, options = {}) {
         invalid: true
       };
       configError = configError || capErrMsg;
-      credentialError = credentialError || capErrMsg;
     }
   }
 
-  const rawRestBaseUrl = cleanEnvValue(env.BTCTURK_REST_BASE_URL) || DEFAULT_REST_BASE_URL;
-  const restCheck = validateEndpointUrl(
-    rawRestBaseUrl,
+  const globalRestCheck = validateEndpointUrl(
+    cleanEnvValue(env.BTCTURK_REST_BASE_URL) || DEFAULT_REST_BASE_URL,
     ['https:', 'http:'],
     DEFAULT_REST_BASE_URL,
     'BTCTURK_REST_BASE_URL',
     true
   );
-  if (restCheck.error) {
-    configError = configError || restCheck.error;
-    credentialError = credentialError || restCheck.error;
-  } else if (restCheck.protocol === 'http:' && !allowInsecureUrls) {
+  if (globalRestCheck.error) {
+    configError = configError || globalRestCheck.error;
+  } else if (globalRestCheck.protocol === 'http:' && !allowInsecureUrls) {
     warnings.push(
       'BTCTURK_REST_BASE_URL uses plaintext http:; authenticated requests require https: unless BTCTURK_ALLOW_INSECURE_URLS=true.'
     );
   }
 
-  const rawWsUrl = cleanEnvValue(env.BTCTURK_WS_URL) || DEFAULT_WS_URL;
-  const wsCheck = validateEndpointUrl(
-    rawWsUrl,
+  const globalWsCheck = validateEndpointUrl(
+    cleanEnvValue(env.BTCTURK_WS_URL) || DEFAULT_WS_URL,
     ['wss:', 'ws:'],
     DEFAULT_WS_URL,
     'BTCTURK_WS_URL',
     false
   );
-  if (wsCheck.error) {
-    configError = configError || wsCheck.error;
-    credentialError = credentialError || wsCheck.error;
-  } else if (wsCheck.protocol === 'ws:' && !allowInsecureUrls) {
+  if (globalWsCheck.error) {
+    configError = configError || globalWsCheck.error;
+  } else if (globalWsCheck.protocol === 'ws:' && !allowInsecureUrls) {
     warnings.push(
       'BTCTURK_WS_URL uses plaintext ws:; authenticated WebSocket streams require wss: unless BTCTURK_ALLOW_INSECURE_URLS=true.'
     );
   }
 
-  return {
-    apiKey,
-    apiSecret,
+  const kriptoRestCheck = validateEndpointUrl(
+    cleanEnvValue(env.BTCTURK_KRIPTO_REST_BASE_URL) || DEFAULT_KRIPTO_REST_BASE_URL,
+    ['https:', 'http:'],
+    DEFAULT_KRIPTO_REST_BASE_URL,
+    'BTCTURK_KRIPTO_REST_BASE_URL',
+    true
+  );
+  if (kriptoRestCheck.error) {
+    configError = configError || kriptoRestCheck.error;
+  } else if (kriptoRestCheck.protocol === 'http:' && !allowInsecureUrls) {
+    warnings.push(
+      'BTCTURK_KRIPTO_REST_BASE_URL uses plaintext http:; authenticated requests require https: unless BTCTURK_ALLOW_INSECURE_URLS=true.'
+    );
+  }
+
+  const kriptoGraphCheck = validateEndpointUrl(
+    cleanEnvValue(env.BTCTURK_KRIPTO_GRAPH_BASE_URL) || DEFAULT_KRIPTO_GRAPH_BASE_URL,
+    ['https:', 'http:'],
+    DEFAULT_KRIPTO_GRAPH_BASE_URL,
+    'BTCTURK_KRIPTO_GRAPH_BASE_URL',
+    true
+  );
+  if (kriptoGraphCheck.error) {
+    configError = configError || kriptoGraphCheck.error;
+  }
+
+  const kriptoWsCheck = validateEndpointUrl(
+    cleanEnvValue(env.BTCTURK_KRIPTO_WS_URL) || DEFAULT_KRIPTO_WS_URL,
+    ['wss:', 'ws:'],
+    DEFAULT_KRIPTO_WS_URL,
+    'BTCTURK_KRIPTO_WS_URL',
+    false
+  );
+  if (kriptoWsCheck.error) {
+    configError = configError || kriptoWsCheck.error;
+  } else if (kriptoWsCheck.protocol === 'ws:' && !allowInsecureUrls) {
+    warnings.push(
+      'BTCTURK_KRIPTO_WS_URL uses plaintext ws:; authenticated WebSocket streams require wss: unless BTCTURK_ALLOW_INSECURE_URLS=true.'
+    );
+  }
+
+  const securityWarning = warnings.length > 0 ? warnings.join(' ') : null;
+  const shared = {
     nonceMs,
     allowTrading,
     allowWithdrawals,
     allowInsecureUrls,
     maxOrderNotional,
-    restBaseUrl: restCheck.url,
-    wsUrl: wsCheck.url,
     credentialsFile,
-    credentialSource,
-    secretStorage,
-    credentialError,
     configError,
-    securityWarning: warnings.length > 0 ? warnings.join(' ') : null
+    securityWarning
+  };
+
+  const platforms = {
+    global: {
+      platform: 'global',
+      ...globalCreds,
+      ...shared,
+      restBaseUrl: globalRestCheck.url,
+      graphBaseUrl: null,
+      wsUrl: globalWsCheck.url,
+      credentialError: globalCreds.credentialError || capErrMsg || globalRestCheck.error || globalWsCheck.error || platformConfigError || null
+    },
+    kripto: {
+      platform: 'kripto',
+      ...kriptoCreds,
+      ...shared,
+      restBaseUrl: kriptoRestCheck.url,
+      graphBaseUrl: kriptoGraphCheck.url,
+      wsUrl: kriptoWsCheck.url,
+      credentialError: kriptoCreds.credentialError || capErrMsg || kriptoRestCheck.error || kriptoGraphCheck.error || kriptoWsCheck.error || platformConfigError || null
+    }
+  };
+
+  const active = platforms[defaultPlatform];
+  return {
+    ...active,
+    defaultPlatform,
+    platforms
   };
 }
 
@@ -503,10 +679,13 @@ function redactSecretText(text, secret) {
 }
 
 /**
- * Persists credentials to OS keychain (preferred) or `0600` credentials JSON file (fallback).
+ * Persists credentials for a platform (`'global'` or `'kripto'`) to OS keychain (preferred)
+ * or `0600` credentials JSON file (fallback), preserving the other platform's saved entry.
  * Refuses to overwrite symbolic links and writes atomically via an exclusive `0600` temp file.
  *
  * @param {{
+ *   platform?: 'global' | 'kripto',
+ *   defaultPlatform?: 'global' | 'kripto',
  *   apiKey: string,
  *   apiSecret: string,
  *   nonceMs?: number,
@@ -516,9 +695,13 @@ function redactSecretText(text, secret) {
  * }} creds
  * @param {string} [filePath]
  * @param {{ useKeychain?: boolean, keychain?: ReturnType<import('./keychain.mjs').createKeychain>, env?: Record<string, string | undefined> }} [options]
- * @returns {{ filePath: string, secretStorage: 'keychain' | 'file', warning?: string }}
+ * @returns {{ platform: 'global' | 'kripto', filePath: string, secretStorage: 'keychain' | 'file', warning?: string }}
  */
 export function saveCredentials(creds, filePath = getDefaultCredentialsPath(), options = {}) {
+  const targetPlatform = creds?.platform !== undefined ? normalizePlatform(String(creds.platform)) : DEFAULT_PLATFORM;
+  if (!targetPlatform) {
+    throw new Error(`Invalid platform "${creds?.platform}": expected "global" or "kripto".`);
+  }
   if (!creds || typeof creds.apiKey !== 'string' || !creds.apiKey.trim()) {
     throw new Error('apiKey is required to save credentials.');
   }
@@ -528,8 +711,37 @@ export function saveCredentials(creds, filePath = getDefaultCredentialsPath(), o
   if (creds.maxOrderNotional) {
     parseMaxOrderNotional(creds.maxOrderNotional);
   }
+  const normalizedDefaultPlatform = creds.defaultPlatform !== undefined
+    ? normalizePlatform(String(creds.defaultPlatform))
+    : null;
+  if (creds.defaultPlatform !== undefined && !normalizedDefaultPlatform) {
+    throw new Error(`Invalid defaultPlatform "${creds.defaultPlatform}": expected "global" or "kripto".`);
+  }
 
   assertNotSymlinkPath(filePath, 'write credentials to');
+
+  // Read existing file safely to preserve the sibling platform's credentials and shared settings.
+  const { creds: existingCreds, error: existingReadError } = readCredentialsFileSafe(filePath);
+  if (existingReadError) {
+    throw new Error(existingReadError);
+  }
+
+  const existingPlatforms = {};
+  if (existingCreds?.platforms && typeof existingCreds.platforms === 'object' && !Array.isArray(existingCreds.platforms)) {
+    for (const p of SUPPORTED_PLATFORMS) {
+      if (existingCreds.platforms[p] && typeof existingCreds.platforms[p] === 'object') {
+        existingPlatforms[p] = { ...existingCreds.platforms[p] };
+      }
+    }
+  } else if (existingCreds && (cleanEnvValue(existingCreds.apiKey) || cleanEnvValue(existingCreds.apiSecret))) {
+    // Migrate legacy flat credentials into platforms.global without losing them.
+    existingPlatforms.global = {
+      apiKey: cleanEnvValue(existingCreds.apiKey),
+      secretStorage: existingCreds.secretStorage === 'keychain' ? 'keychain' : 'file',
+      ...(existingCreds.secretStorage === 'keychain' ? {} : { apiSecret: cleanEnvValue(existingCreds.apiSecret) }),
+      ...(existingCreds.updatedAt ? { updatedAt: existingCreds.updatedAt } : {})
+    };
+  }
 
   const dir = path.dirname(filePath);
   const dirExisted = fs.existsSync(dir);
@@ -542,7 +754,7 @@ export function saveCredentials(creds, filePath = getDefaultCredentialsPath(), o
     }
   }
 
-  const keychain = options.keychain ?? defaultKeychain;
+  const keychain = options.keychain ?? createKeychain({ account: getKeychainAccount(targetPlatform) });
   const env = options.env ?? process.env;
   const disableKeychain = parseOptionalBool(env.BTCTURK_DISABLE_KEYCHAIN) === true;
   const wantKeychain = (options.useKeychain ?? true) && !disableKeychain && keychain.isSupported();
@@ -559,15 +771,50 @@ export function saveCredentials(creds, filePath = getDefaultCredentialsPath(), o
     }
   }
 
-  const payload = {
+  const nowIso = new Date().toISOString();
+  const nextPlatformEntry = {
     apiKey: creds.apiKey.trim(),
     secretStorage: storedInKeychain ? 'keychain' : 'file',
     ...(storedInKeychain ? {} : { apiSecret: creds.apiSecret.trim() }),
-    ...(creds.nonceMs != null ? { nonceMs: Math.trunc(Number(creds.nonceMs)) } : {}),
-    allowTrading: creds.allowTrading !== undefined ? Boolean(creds.allowTrading) : true,
-    allowWithdrawals: creds.allowWithdrawals !== undefined ? Boolean(creds.allowWithdrawals) : false,
-    ...(creds.maxOrderNotional ? { maxOrderNotional: String(creds.maxOrderNotional).trim() } : {}),
-    updatedAt: new Date().toISOString()
+    updatedAt: nowIso
+  };
+
+  const resolvedDefaultPlatform =
+    normalizedDefaultPlatform ??
+    normalizePlatform(existingCreds?.defaultPlatform) ??
+    DEFAULT_PLATFORM;
+  const resolvedNonceMs = creds.nonceMs != null
+    ? Math.trunc(Number(creds.nonceMs))
+    : existingCreds?.nonceMs != null
+      ? Math.trunc(Number(existingCreds.nonceMs))
+      : undefined;
+  const resolvedAllowTrading = creds.allowTrading !== undefined
+    ? Boolean(creds.allowTrading)
+    : typeof existingCreds?.allowTrading === 'boolean'
+      ? existingCreds.allowTrading
+      : true;
+  const resolvedAllowWithdrawals = creds.allowWithdrawals !== undefined
+    ? Boolean(creds.allowWithdrawals)
+    : typeof existingCreds?.allowWithdrawals === 'boolean'
+      ? existingCreds.allowWithdrawals
+      : false;
+  const resolvedMaxOrderNotional = creds.maxOrderNotional
+    ? String(creds.maxOrderNotional).trim()
+    : typeof existingCreds?.maxOrderNotional === 'string' && existingCreds.maxOrderNotional.trim()
+      ? existingCreds.maxOrderNotional.trim()
+      : undefined;
+
+  const payload = {
+    defaultPlatform: resolvedDefaultPlatform,
+    platforms: {
+      ...existingPlatforms,
+      [targetPlatform]: nextPlatformEntry
+    },
+    ...(resolvedNonceMs != null ? { nonceMs: resolvedNonceMs } : {}),
+    allowTrading: resolvedAllowTrading,
+    allowWithdrawals: resolvedAllowWithdrawals,
+    ...(resolvedMaxOrderNotional ? { maxOrderNotional: resolvedMaxOrderNotional } : {}),
+    updatedAt: nowIso
   };
 
   const serialized = `${JSON.stringify(payload, null, 2)}\n`;
@@ -595,6 +842,7 @@ export function saveCredentials(creds, filePath = getDefaultCredentialsPath(), o
   }
 
   return {
+    platform: targetPlatform,
     filePath,
     secretStorage: storedInKeychain ? 'keychain' : 'file',
     ...(warning ? { warning } : {})

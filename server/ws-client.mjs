@@ -48,11 +48,13 @@ export const WS_MESSAGE_TYPES = {
   421: 'recentTrades',
   422: 'trade',
   423: 'userTrade',
+  428: 'tradingView',
   431: 'orderBook',
   432: 'orderBookDifference',
   441: 'orderMatched',
   451: 'orderInserted',
   452: 'orderCancelled',
+  453: 'orderUpdated',
   991: 'connectionInfo'
 };
 

@@ -2,8 +2,8 @@
 
 FROM node:24-alpine AS runtime
 
-LABEL org.opencontainers.image.source="https://github.com/BurakB/btcturk-global-mcp" \
-      org.opencontainers.image.description="Unofficial zero-dependency MCP server for the BtcTurk Global API" \
+LABEL org.opencontainers.image.source="https://github.com/BurakB/btcturk-mcp" \
+      org.opencontainers.image.description="Unofficial zero-dependency MCP server for the BtcTurk Global and BtcTurk Kripto APIs" \
       org.opencontainers.image.licenses="MIT"
 
 WORKDIR /app

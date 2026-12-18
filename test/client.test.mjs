@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import test from 'node:test';
-import { BtcTurkGlobalClient, MAX_RESPONSE_BODY_BYTES } from '../server/client.mjs';
-import { parseApiError } from '../server/errors.mjs';
+import { BtcTurkClient, BtcTurkGlobalClient, MAX_RESPONSE_BODY_BYTES } from '../server/client.mjs';
+import { BtcTurkApiError, parseApiError } from '../server/errors.mjs';
 import { SlidingWindowRateLimiter } from '../server/rate-limiter.mjs';
 import { createTools } from '../server/tools.mjs';
 
@@ -719,4 +719,127 @@ test('Tools enforce runtime inputSchema across tools, clamp status nonceMs, and 
   assert.equal(wsCalls.length, 1);
   assert.equal(wsCalls[0].apiSecret, undefined);
   assert.equal(wsCalls[0].apiKey, undefined);
+});
+
+test('BtcTurkClient Kripto endpoints verify Graph API seconds enforcement, Fiat tx, Travel Rule declarations, and Stop orders', async () => {
+  const kriptoConfig = makeConfig({
+    platform: 'kripto',
+    restBaseUrl: 'https://api.btcturk.com',
+    graphBaseUrl: 'https://graph-api.btcturk.com',
+    wsUrl: 'wss://ws-feed-pro.btcturk.com'
+  });
+
+  const calls = [];
+  const kriptoClient = new BtcTurkClient({
+    platform: 'kripto',
+    config: kriptoConfig,
+    rateLimiter: new SlidingWindowRateLimiter({ minSpacingMs: 0 }),
+    fetchImpl: mockFetch((url, init) => {
+      const parsed = new URL(url);
+      calls.push({
+        origin: parsed.origin,
+        pathname: parsed.pathname,
+        search: parsed.search,
+        method: init.method,
+        headers: init.headers,
+        body: init.body ? JSON.parse(init.body) : null
+      });
+      return { body: { success: true, code: 0, data: {} } };
+    })
+  });
+
+  // 1. Klines & OHLC hit graph-api.btcturk.com with Unix seconds
+  await kriptoClient.getKlines({ symbol: 'BTCTRY', resolution: '60', from: 1700000000, to: 1700003600 });
+  assert.equal(calls.at(-1).origin, 'https://graph-api.btcturk.com');
+  assert.equal(calls.at(-1).pathname, '/v1/klines/history');
+  assert.equal(calls.at(-1).headers['X-PCK'], undefined);
+
+  // Millisecond timestamps (> 1e11) must be rejected locally
+  await assert.rejects(
+    () => kriptoClient.getKlines({ symbol: 'BTCTRY', resolution: '60', from: 1700000000000, to: 1700003600000 }),
+    (err) => err.status === 400 && err.source === 'local' && /seconds/i.test(err.message)
+  );
+
+  await kriptoClient.getOhlc({ pair: 'BTC_TRY', from: 1700000000, to: 1700086400 });
+  assert.equal(calls.at(-1).origin, 'https://graph-api.btcturk.com');
+  assert.equal(calls.at(-1).pathname, '/v1/ohlcs');
+
+  // 2. Public exchanges list (standard envelope)
+  const exchangesRes = await kriptoClient.getExchanges();
+  assert.equal(exchangesRes.success, true);
+  assert.equal(calls.at(-1).origin, 'https://api.btcturk.com');
+  assert.equal(calls.at(-1).pathname, '/api/v1/exchanges');
+  assert.equal(calls.at(-1).headers['X-PCK'], undefined);
+
+  const failingExchangesClient = new BtcTurkClient({
+    platform: 'kripto',
+    config: kriptoConfig,
+    rateLimiter: new SlidingWindowRateLimiter({ minSpacingMs: 0 }),
+    fetchImpl: mockFetch(() => ({ body: { success: false, code: 1000, message: 'FAILED' } }))
+  });
+  await assert.rejects(
+    () => failingExchangesClient.getExchanges(),
+    (err) => err instanceof BtcTurkApiError && err.code === 1000
+  );
+
+  // 3. Fiat transactions (private Account)
+  await kriptoClient.getFiatTransactions({ balanceTypes: ['deposit'], currencySymbols: ['try'] });
+  assert.equal(calls.at(-1).pathname, '/api/v1/users/transactions/fiat');
+  assert.ok(calls.at(-1).headers['X-PCK']);
+
+  // 4. Travel Rule crypto deposit declarations (list + confirm)
+  await kriptoClient.listCryptoDepositDeclarations({ status: ['Pending'], page: 1, pageSize: 20 });
+  assert.equal(calls.at(-1).pathname, '/api/v1/crypto-deposit-declarations');
+  assert.ok(calls.at(-1).headers['X-PCK']);
+
+  await kriptoClient.confirmCryptoDepositDeclaration({
+    cryptoDepositDeclarationId: 99,
+    addressType: 'Exchange',
+    isSelfSender: true,
+    exchangeId: 3
+  });
+  assert.equal(calls.at(-1).method, 'POST');
+  assert.equal(calls.at(-1).pathname, '/api/v1/crypto-deposit-declarations/confirm');
+  assert.equal(calls.at(-1).body.exchangeId, 3);
+
+  // 5. Stop orders on Kripto include stopPrice
+  await kriptoClient.submitOrder({
+    pairSymbol: 'BTCTRY',
+    orderType: 'sell',
+    orderMethod: 'stoplimit',
+    quantity: '0.01',
+    price: '2990000',
+    stopPrice: '3000000'
+  });
+  assert.equal(calls.at(-1).pathname, '/api/v1/order');
+  assert.equal(calls.at(-1).body.orderMethod, 'stoplimit');
+  assert.equal(calls.at(-1).body.stopPrice, '3000000');
+
+  // 6. Calling Kripto-only endpoints on a Global client throws locally before fetch
+  const globalClient = new BtcTurkClient({
+    platform: 'global',
+    config: makeConfig(),
+    rateLimiter: new SlidingWindowRateLimiter({ minSpacingMs: 0 })
+  });
+  await assert.rejects(
+    () => globalClient.getKlines({ symbol: 'BTCUSDT', resolution: '60', from: 1700000000, to: 1700003600 }),
+    (err) => err.status === 400 && err.source === 'local' && /Kripto/i.test(err.message)
+  );
+  await assert.rejects(
+    () => globalClient.getFiatTransactions(),
+    (err) => err.status === 400 && err.source === 'local' && /Kripto/i.test(err.message)
+  );
+
+  // 7. Calling Global-only raw metadata endpoints on a Kripto client throws locally before fetch
+  for (const fn of [
+    () => kriptoClient.getPairs(),
+    () => kriptoClient.getCurrencies(),
+    () => kriptoClient.getCurrencyChannels(),
+    () => kriptoClient.getCryptoChannels()
+  ]) {
+    await assert.rejects(
+      fn,
+      (err) => err.status === 400 && err.source === 'local' && /Global/i.test(err.message)
+    );
+  }
 });

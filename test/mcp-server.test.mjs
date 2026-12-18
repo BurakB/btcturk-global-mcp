@@ -6,7 +6,7 @@ import readline from 'node:readline';
 import { PassThrough } from 'node:stream';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { BtcTurkGlobalClient } from '../server/client.mjs';
+import { BtcTurkClient } from '../server/client.mjs';
 import { loadConfig } from '../server/config.mjs';
 import {
   DEFAULT_MAX_BATCH_SIZE,
@@ -63,7 +63,7 @@ test('MCP stdio server uses compact JSON without redundant structuredContent and
     });
     await waitForCount(1);
     assert.equal(responses[0].result.protocolVersion, '2025-11-25');
-    assert.equal(responses[0].result.serverInfo.name, 'btcturk-global-mcp');
+    assert.equal(responses[0].result.serverInfo.name, 'btcturk-mcp');
 
     send({ jsonrpc: '2.0', method: 'notifications/initialized' });
     send({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
@@ -89,7 +89,7 @@ test('MCP stdio server uses compact JSON without redundant structuredContent and
     await waitForCount(8);
 
     const toolsList = responses.find((r) => r.id === 2).result.tools;
-    assert.equal(toolsList.length, 29);
+    assert.equal(toolsList.length, 35);
     assert.ok(toolsList.every((t) => t.annotations && typeof t.annotations.readOnlyHint === 'boolean'));
 
     const resourcesList = responses.find((r) => r.id === 3).result.resources;
@@ -162,7 +162,7 @@ test('Tools enforce BTCTURK_MAX_ORDER_NOTIONAL, compute live market fill estimat
   });
 
   let orderPostAttempted = false;
-  const client = new BtcTurkGlobalClient({
+  const client = new BtcTurkClient({
     config,
     rateLimiter: new SlidingWindowRateLimiter({ minSpacingMs: 0 }),
     fetchImpl: async (url, init) => {
@@ -302,7 +302,7 @@ test('Notional cap fails closed on partial market sell below cap, and stdio hand
     BTCTURK_CREDENTIALS_FILE: '/nonexistent'
   });
   let postCount = 0;
-  const client = new BtcTurkGlobalClient({
+  const client = new BtcTurkClient({
     config,
     rateLimiter: new SlidingWindowRateLimiter({ minSpacingMs: 0 }),
     fetchImpl: async (url) => {
@@ -615,4 +615,94 @@ test('Security: internal errors (-32603) and unexpected tool crashes never leak 
   const serializedStderr = harness.errChunks.join('');
   assert.equal(serializedStderr.includes(fakeSecret), false, 'Secret material must never be dumped to stderr logs');
   harness.server.close();
+});
+
+test('Dual-platform createTools routes global vs kripto independently, rejects global on Kripto-only tools, and supports declaration dryRun', async () => {
+  const config = loadConfig({
+    BTCTURK_PLATFORM: 'global',
+    BTCTURK_API_KEY: 'pk_glob',
+    BTCTURK_API_SECRET: Buffer.from('sec_glob').toString('base64'),
+    BTCTURK_KRIPTO_API_KEY: 'pk_krip',
+    BTCTURK_KRIPTO_API_SECRET: Buffer.from('sec_krip').toString('base64'),
+    BTCTURK_DISABLE_KEYCHAIN: 'true',
+    BTCTURK_CREDENTIALS_FILE: '/nonexistent'
+  });
+
+  const seenUrls = [];
+  const makeFetch = () => async (url) => {
+    seenUrls.push(url);
+    return new Response(JSON.stringify({ success: true, code: 0, data: [] }), { status: 200 });
+  };
+
+  const clients = {
+    global: new BtcTurkClient({
+      config,
+      platform: 'global',
+      rateLimiter: new SlidingWindowRateLimiter({ minSpacingMs: 0 }),
+      fetchImpl: makeFetch()
+    }),
+    kripto: new BtcTurkClient({
+      config,
+      platform: 'kripto',
+      rateLimiter: new SlidingWindowRateLimiter({ minSpacingMs: 0 }),
+      fetchImpl: makeFetch()
+    })
+  };
+  const tools = createTools({ client: clients.global, clients, config });
+
+  // Default platform -> global
+  await tools.callTool('btcturk_get_ticker', { pairSymbol: 'BTCUSDT' });
+  assert.ok(seenUrls.at(-1).startsWith('https://api.global.btcturk.com/api/v2/ticker'));
+
+  // Explicit platform: 'kripto' -> kripto REST
+  await tools.callTool('btcturk_get_ticker', { platform: 'kripto', pairSymbol: 'BTCTRY' });
+  assert.ok(seenUrls.at(-1).startsWith('https://api.btcturk.com/api/v2/ticker'));
+
+  // Kripto-only tool defaults to kripto even when BTCTURK_PLATFORM=global
+  await tools.callTool('btcturk_get_klines', { symbol: 'BTCTRY', resolution: '60', from: 1700000000, to: 1700003600 });
+  assert.ok(seenUrls.at(-1).startsWith('https://graph-api.btcturk.com/v1/klines/history'));
+
+  // Explicit platform: 'global' on Kripto-only tool is rejected locally
+  await assert.rejects(
+    () => tools.callTool('btcturk_get_fiat_transactions', { platform: 'global' }),
+    (err) => err.status === 400 && err.source === 'local' && /Kripto/i.test(err.message)
+  );
+
+  // Explicit platform: 'kripto' on Global-only tool is rejected locally
+  await assert.rejects(
+    () => tools.callTool('btcturk_get_pairs', { platform: 'kripto' }),
+    (err) => err.status === 400 && err.source === 'local' && /Global/i.test(err.message)
+  );
+
+  // Global-only tool still defaults to global even when BTCTURK_PLATFORM=kripto
+  const kriptoDefaultConfig = loadConfig({
+    BTCTURK_PLATFORM: 'kripto',
+    BTCTURK_DISABLE_KEYCHAIN: 'true',
+    BTCTURK_CREDENTIALS_FILE: '/nonexistent'
+  });
+  const kriptoDefaultTools = createTools({ client: clients.kripto, clients, config: kriptoDefaultConfig });
+  await kriptoDefaultTools.callTool('btcturk_get_pairs', {});
+  assert.ok(seenUrls.at(-1).startsWith('https://api.global.btcturk.com/api/v1/pairs'));
+
+  // dryRun on btcturk_confirm_crypto_deposit_declaration does not hit network
+  const countBeforeDry = seenUrls.length;
+  const dryDecl = await tools.callTool('btcturk_confirm_crypto_deposit_declaration', {
+    cryptoDepositDeclarationId: 501,
+    addressType: 'Exchange',
+    isSelfSender: true,
+    exchangeId: 12,
+    dryRun: true
+  });
+  assert.equal(seenUrls.length, countBeforeDry);
+  assert.equal(dryDecl.dryRun, true);
+  assert.equal(dryDecl.executed, false);
+  assert.equal(dryDecl.platform, 'kripto');
+  assert.equal(dryDecl.preparedDeclaration.exchangeId, 12);
+
+  // btcturk_account_status reports both platforms
+  const status = await tools.callTool('btcturk_account_status', { checkServerTime: false });
+  assert.equal(status.defaultPlatform, 'global');
+  assert.equal(status.platforms.global.configured, true);
+  assert.equal(status.platforms.kripto.configured, true);
+  assert.equal(status.platforms.kripto.graphBaseUrl, 'https://graph-api.btcturk.com');
 });

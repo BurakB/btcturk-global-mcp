@@ -1,12 +1,12 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
-  "name": "btcturk-global",
-  "version": "0.9.3",
-  "description": "Unofficial community plugin to trade spot markets, inspect order books, manage orders and balances, and stream realtime WebSocket events on BtcTurk Global.",
+  "name": "btcturk-mcp",
+  "version": "1.0.0",
+  "description": "Unofficial community plugin to trade spot markets, inspect order books and Klines, manage orders and balances, and stream realtime WebSocket events on BtcTurk Global and BtcTurk Kripto.",
   "author": {
     "name": "BurakB",
     "url": "https://github.com/BurakB"
   },
-  "homepage": "https://github.com/BurakB/btcturk-global-mcp",
+  "homepage": "https://github.com/BurakB/btcturk-mcp",
   "license": "MIT"
 }

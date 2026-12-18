@@ -1,6 +1,6 @@
 /**
- * Complete catalog of BtcTurk Global API error codes and RFC 7807 problem types
- * documented at https://global.btcturk.com/apidoc/llms-full.txt.
+ * Complete catalog of BtcTurk Global & BtcTurk Kripto API error codes and RFC 7807 problem types
+ * documented at https://global.btcturk.com/apidoc/llms-full.txt and https://docs.btcturk.com.
  */
 
 export const ERROR_CATALOG = {
@@ -88,6 +88,14 @@ export const ERROR_CATALOG = {
     message: 'FAILED_MIN_TOTAL_AMOUNT',
     meaning: 'Order value (price * quantity) is below the pair `minExchangeValue`.'
   },
+  1124: {
+    message: 'FAILED_STOP_PRICE_GREATER_THAN_BEST_ASK',
+    meaning: 'Stop price violates best ask boundary for this stop order direction.'
+  },
+  1125: {
+    message: 'FAILED_STOP_PRICE_LESS_THAN_BEST_BID',
+    meaning: 'Stop price violates best bid boundary for this stop order direction.'
+  },
   1126: {
     message: 'FAILED_INVALID_PRICE_SCALE',
     meaning: 'Price has more decimal places than the pair `denominatorScale` allows.'
@@ -96,9 +104,13 @@ export const ERROR_CATALOG = {
     message: 'FAILED_INVALID_QUANTITY_SCALE',
     meaning: 'Quantity has more decimal places than allowed (`denominatorScale` for market buy, `numeratorScale` otherwise).'
   },
+  1128: {
+    message: 'FAILED_INVALID_STOP_PRICE_SCALE',
+    meaning: 'Stop price has more decimal places than the pair `denominatorScale` allows.'
+  },
   1134: {
     message: 'ORDER_METHOD_NOT_SUPPORTED',
-    meaning: 'Order method is unknown, disallowed for this pair, or a stop order (`stoplimit`/`stopmarket`), which the API does not accept.'
+    meaning: 'Order method is unknown, disallowed for this pair, or a stop order (`stoplimit`/`stopmarket`) on BtcTurk Global API (stop orders are supported on BtcTurk Kripto only).'
   },
   1152: {
     message: 'ORDER_NOT_FOUND',
@@ -198,7 +210,7 @@ export const RFC7807_PROBLEM_TYPES = {
 };
 
 /**
- * Structured error representing BtcTurk Global API HTTP, envelope, RFC 7807, or local validation failures.
+ * Structured error representing BtcTurk API HTTP, envelope, RFC 7807, or local validation failures.
  */
 export class BtcTurkApiError extends Error {
   /**
@@ -335,7 +347,7 @@ export function parseApiError(status, body, headers = null, requiredPermission =
       ? ` (code ${numericCode ?? 'unknown'}${apiMessage ? `, ${apiMessage}` : ''}${detail ? `: ${detail}` : ''})`
       : '';
     return new BtcTurkApiError(
-      `HTTP 401 Unauthorized from BtcTurk Global API${apiSuffix}.${permNote}`,
+      `HTTP 401 Unauthorized from BtcTurk API${apiSuffix}.${permNote}`,
       {
         status: 401,
         code: numericCode,
@@ -410,7 +422,7 @@ export function parseApiError(status, body, headers = null, requiredPermission =
 
   const sanitizedRaw = typeof body === 'string' ? sanitizeErrorText(body, MAX_RAW_ERROR_BODY_CHARS) : '';
   const rawText = sanitizedRaw || 'No error body returned.';
-  return new BtcTurkApiError(`HTTP ${status} error from BtcTurk Global API: ${rawText}`, {
+  return new BtcTurkApiError(`HTTP ${status} error from BtcTurk API: ${rawText}`, {
     status,
     retryAfterSeconds
   });

@@ -6,8 +6,8 @@ REPO_ROOT=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
 
 RUN_LIVE_SMOKE=0
 BUILD_RUNTIME=0
-IMAGE_TEST="${BTCTURK_TEST_IMAGE:-btcturk-global-mcp:test}"
-IMAGE_RUNTIME="${BTCTURK_RUNTIME_IMAGE:-btcturk-global-mcp:latest}"
+IMAGE_TEST="${BTCTURK_TEST_IMAGE:-btcturk-mcp:test}"
+IMAGE_RUNTIME="${BTCTURK_RUNTIME_IMAGE:-btcturk-mcp:latest}"
 
 for arg in "$@"; do
   case "$arg" in
@@ -27,7 +27,7 @@ non-root container.
 
 Options:
   --live           Also run live public REST + WebSocket smoke tests (RUN_LIVE_SMOKE=1)
-  --build-runtime  Also build the minimal runtime image (btcturk-global-mcp:latest)
+  --build-runtime  Also build the minimal runtime image (btcturk-mcp:latest)
 EOF
       exit 0
       ;;

@@ -7,6 +7,7 @@ import {
   encodeSafePathSegment,
   normalizeDecimalString,
   normalizePairSymbol,
+  validateDepositDeclarationInput,
   validateOrderInput,
   validateWithdrawalInput
 } from './validation.mjs';
@@ -19,6 +20,9 @@ const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
 const CONTROL_CHAR_REGEX = /[\x00-\x1f\x7f]/;
 const MAX_URL_LENGTH = 2048;
 const MAX_PATH_LENGTH = 512;
+const VALID_KLINE_RESOLUTIONS = new Set(['1', '5', '15', '30', '60', '240', '1D', '1W', '1M', '1Y']);
+const VALID_DECLARATION_STATUSES = new Set(['Pending', 'Confirmed', 'Rejected', 'Expired']);
+const VALID_FIAT_BALANCE_TYPES = new Set(['deposit', 'withdrawal']);
 
 function trimTrailingSlashes(str) {
   let end = str.length;
@@ -318,12 +322,13 @@ function attachIdempotencyOnError(err, idField, idValue, recoveryHint) {
 }
 
 /**
- * Complete REST client covering all 9 public and 17 private endpoints of the BtcTurk Global API.
+ * Complete REST client covering BtcTurk Global and BtcTurk Kripto REST + Graph API endpoints.
  */
-export class BtcTurkGlobalClient {
+export class BtcTurkClient {
   /**
    * @param {{
    *   config: ReturnType<import('./config.mjs').loadConfig>,
+   *   platform?: 'global' | 'kripto',
    *   fetchImpl?: typeof globalThis.fetch,
    *   rateLimiter?: SlidingWindowRateLimiter,
    *   nowFn?: () => number,
@@ -334,12 +339,28 @@ export class BtcTurkGlobalClient {
    * }} options
    */
   constructor(options) {
-    this.config = options.config;
+    this.platform = options.platform ?? options.config?.platform ?? options.config?.defaultPlatform ?? 'global';
+    this.config = options.config?.platforms?.[this.platform] ?? options.config;
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch;
     this.nowFn = options.nowFn ?? (() => Date.now());
     this.sleepFn = options.sleepFn ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
     this.maxGet429RetrySeconds = options.maxGet429RetrySeconds ?? 5;
-    this.rateLimiter = options.rateLimiter ?? new SlidingWindowRateLimiter({ nowFn: this.nowFn, sleepFn: this.sleepFn });
+    this.rateLimiter = options.rateLimiter ?? new SlidingWindowRateLimiter(
+      this.platform === 'kripto'
+        ? {
+            shortWindowMs: 1000,
+            shortMax: 10,
+            longWindowMs: 60_000,
+            longMax: 120,
+            minSpacingMs: 110,
+            nowFn: this.nowFn,
+            sleepFn: this.sleepFn
+          }
+        : {
+            nowFn: this.nowFn,
+            sleepFn: this.sleepFn
+          }
+    );
     this.requestTimeoutMs = options.requestTimeoutMs ?? 15_000;
     this.maxResponseBytes = options.maxResponseBytes ?? MAX_RESPONSE_BODY_BYTES;
     this.nextStamp = options.nextStamp ?? (options.nowFn ? createStampGenerator(this.nowFn) : defaultStampGenerator);
@@ -347,12 +368,64 @@ export class BtcTurkGlobalClient {
     this.exchangeInfoCachedAt = 0;
   }
 
+  #assertKriptoPlatform(featureName) {
+    if (this.platform !== 'kripto') {
+      throw new BtcTurkApiError(
+        `${featureName} is only available on BtcTurk Kripto (platform="kripto"). Current platform is "${this.platform}".`,
+        { status: 400, source: 'local', code: 1038, apiMessage: 'INVALID_REQUEST_ERROR' }
+      );
+    }
+  }
+
+  #assertGlobalPlatform(featureName, hint) {
+    if (this.platform !== 'global') {
+      throw new BtcTurkApiError(
+        `${featureName} is only available on BtcTurk Global (platform="global"). Current platform is "${this.platform}".`,
+        {
+          status: 400,
+          source: 'local',
+          code: 1038,
+          apiMessage: 'INVALID_REQUEST_ERROR',
+          hint: hint ?? 'Use GET /api/v2/server/exchangeinfo (btcturk_get_exchange_info) for pair and currency metadata on BtcTurk Kripto.'
+        }
+      );
+    }
+  }
+
+  #assertUnixSeconds(value, fieldName) {
+    if (typeof value === 'boolean' || value === null || value === undefined || value === '') {
+      throw new BtcTurkApiError(`${fieldName} must be a positive integer Unix timestamp in seconds.`, {
+        status: 400,
+        source: 'local',
+        code: 1038,
+        apiMessage: 'INVALID_REQUEST_ERROR'
+      });
+    }
+    const num = Number(value);
+    if (!Number.isSafeInteger(num) || num <= 0) {
+      throw new BtcTurkApiError(`${fieldName} must be a positive integer Unix timestamp in seconds.`, {
+        status: 400,
+        source: 'local',
+        code: 1038,
+        apiMessage: 'INVALID_REQUEST_ERROR'
+      });
+    }
+    if (num > 100_000_000_000) {
+      throw new BtcTurkApiError(
+        `${fieldName} timestamps must be in Unix seconds, not milliseconds (received ${num}).`,
+        { status: 400, source: 'local', code: 1038, apiMessage: 'INVALID_REQUEST_ERROR' }
+      );
+    }
+    return num;
+  }
+
   /**
-   * Executes a single HTTP request against the BtcTurk Global REST API.
+   * Executes a single HTTP request against the BtcTurk REST or Graph API.
    * Automatically retries once on HTTP 429 for idempotent GET requests when `Retry-After <= maxGet429RetrySeconds`.
    * @param {{
    *   method: 'GET' | 'POST' | 'DELETE',
    *   path: string,
+   *   baseUrl?: string,
    *   query?: Record<string, unknown>,
    *   body?: unknown,
    *   auth?: boolean,
@@ -367,6 +440,7 @@ export class BtcTurkGlobalClient {
     const {
       method,
       path,
+      baseUrl = this.config.restBaseUrl,
       query,
       body,
       auth = false,
@@ -377,7 +451,7 @@ export class BtcTurkGlobalClient {
       _retried429 = false
     } = req;
 
-    const parsedBase = validateRestBaseUrl(this.config.restBaseUrl, {
+    const parsedBase = validateRestBaseUrl(baseUrl, {
       requireHttps: Boolean(auth),
       allowInsecureUrls: this.config.allowInsecureUrls === true
     });
@@ -385,20 +459,26 @@ export class BtcTurkGlobalClient {
 
     const headers = {};
     if (auth) {
+      const keyVarHint = this.platform === 'kripto'
+        ? 'BTCTURK_KRIPTO_API_KEY and BTCTURK_KRIPTO_API_SECRET'
+        : 'BTCTURK_API_KEY and BTCTURK_API_SECRET';
+      const portalUrl = this.platform === 'kripto'
+        ? 'https://kripto.btcturk.com/hesap/api-erisimi'
+        : 'https://global.btcturk.com/account/api-access';
       if (this.config.credentialError) {
         throw new BtcTurkApiError(this.config.credentialError, {
           status: 401,
           source: 'local',
-          hint: 'Run "node ./bin/install.mjs --configure" or set both BTCTURK_API_KEY and BTCTURK_API_SECRET.'
+          hint: `Run "node ./bin/install.mjs --configure --platform ${this.platform}" or set both ${keyVarHint}.`
         });
       }
       if (!this.config.apiKey || !this.config.apiSecret) {
         throw new BtcTurkApiError(
-          `Authentication required for ${method} ${path}. Set BTCTURK_API_KEY and BTCTURK_API_SECRET or run "node ./bin/install.mjs --configure".`,
+          `Authentication required for ${method} ${path} (${this.platform}). Set ${keyVarHint} or run "node ./bin/install.mjs --configure --platform ${this.platform}".`,
           {
             status: 401,
             source: 'local',
-            hint: `Create an API key at https://global.btcturk.com/account/api-access with the "${requiredPermission || 'required'}" permission group.`
+            hint: `Create an API key at ${portalUrl} with the "${requiredPermission || 'required'}" permission group.`
           }
         );
       }
@@ -699,6 +779,7 @@ export class BtcTurkGlobalClient {
   }
 
   async getPairs() {
+    this.#assertGlobalPlatform('GET /api/v1/pairs');
     return this.request({
       method: 'GET',
       path: '/api/v1/pairs',
@@ -707,6 +788,7 @@ export class BtcTurkGlobalClient {
   }
 
   async getCurrencies() {
+    this.#assertGlobalPlatform('GET /api/v1/currencies');
     return this.request({
       method: 'GET',
       path: '/api/v1/currencies',
@@ -715,6 +797,7 @@ export class BtcTurkGlobalClient {
   }
 
   async getCurrencyChannels() {
+    this.#assertGlobalPlatform('GET /api/v2/currency-channels');
     return this.request({
       method: 'GET',
       path: '/api/v2/currency-channels',
@@ -723,6 +806,7 @@ export class BtcTurkGlobalClient {
   }
 
   async getCryptoChannels() {
+    this.#assertGlobalPlatform('GET /api/v2/crypto-channels');
     return this.request({
       method: 'GET',
       path: '/api/v2/crypto-channels',
@@ -941,18 +1025,25 @@ export class BtcTurkGlobalClient {
     });
   }
 
-  async submitOrder({ quantity, price, newOrderClientId, orderMethod, orderType, pairSymbol } = {}) {
-    validateOrderInput({ quantity, price, newOrderClientId, orderMethod, orderType, pairSymbol }, null);
+  async submitOrder({ quantity, price, stopPrice, newOrderClientId, orderMethod, orderType, pairSymbol } = {}) {
+    validateOrderInput(
+      { quantity, price, stopPrice, newOrderClientId, orderMethod, orderType, pairSymbol },
+      null,
+      { platform: this.platform }
+    );
     const safePair = assertSafeSymbol(pairSymbol, 'pairSymbol');
     const clientOrderId = (typeof newOrderClientId === 'string' && newOrderClientId.trim())
       ? newOrderClientId.trim()
       : randomUUID();
     const method = String(orderMethod).trim().toLowerCase();
     const type = String(orderType).trim().toLowerCase();
+    const needsLimitPrice = method === 'limit' || method === 'stoplimit';
+    const isStopMethod = method === 'stoplimit' || method === 'stopmarket';
 
     const body = {
       quantity: normalizeDecimalString(quantity),
-      ...(method === 'limit' ? { price: normalizeDecimalString(price) } : {}),
+      ...(needsLimitPrice ? { price: normalizeDecimalString(price) } : {}),
+      ...(isStopMethod ? { stopPrice: normalizeDecimalString(stopPrice) } : {}),
       newOrderClientId: clientOrderId,
       orderMethod: method,
       orderType: type,
@@ -1185,4 +1276,197 @@ export class BtcTurkGlobalClient {
       rawResponse: true
     });
   }
+
+  // ---------------------------------------------------------------------------
+  // BtcTurk Kripto Exclusive Endpoints (6)
+  // ---------------------------------------------------------------------------
+
+  async getKlines({ symbol, resolution, from, to } = {}) {
+    this.#assertKriptoPlatform('GET /v1/klines/history');
+    if (!symbol || typeof symbol !== 'string' || !symbol.trim()) {
+      throw new BtcTurkApiError('symbol is required for GET /v1/klines/history.', {
+        status: 400,
+        source: 'local',
+        code: 1038,
+        apiMessage: 'INVALID_REQUEST_ERROR'
+      });
+    }
+    const safeSymbol = assertSafeSymbol(symbol, 'symbol');
+    const rawRes = typeof resolution === 'number' ? String(resolution) : typeof resolution === 'string' ? resolution.trim() : '';
+    if (!VALID_KLINE_RESOLUTIONS.has(rawRes)) {
+      throw new BtcTurkApiError(
+        `resolution must be one of: ${[...VALID_KLINE_RESOLUTIONS].join(', ')}.`,
+        { status: 400, source: 'local', code: 1038, apiMessage: 'INVALID_REQUEST_ERROR' }
+      );
+    }
+    const fromSec = this.#assertUnixSeconds(from, 'from');
+    const toSec = this.#assertUnixSeconds(to, 'to');
+    if (fromSec > toSec) {
+      throw new BtcTurkApiError('from cannot be after to.', {
+        status: 400,
+        source: 'local',
+        code: 1038,
+        apiMessage: 'INVALID_REQUEST_ERROR'
+      });
+    }
+    return this.request({
+      method: 'GET',
+      baseUrl: this.config.graphBaseUrl,
+      path: '/v1/klines/history',
+      query: { symbol: safeSymbol, resolution: rawRes, from: fromSec, to: toSec },
+      rawResponse: true
+    });
+  }
+
+  async getOhlc({ pair, from, to } = {}) {
+    this.#assertKriptoPlatform('GET /v1/ohlcs');
+    if (!pair || typeof pair !== 'string' || !pair.trim()) {
+      throw new BtcTurkApiError('pair is required for GET /v1/ohlcs.', {
+        status: 400,
+        source: 'local',
+        code: 1038,
+        apiMessage: 'INVALID_REQUEST_ERROR'
+      });
+    }
+    const safePair = assertSafeSymbol(pair, 'pair');
+    const fromSec = from !== undefined && from !== null ? this.#assertUnixSeconds(from, 'from') : undefined;
+    const toSec = to !== undefined && to !== null ? this.#assertUnixSeconds(to, 'to') : undefined;
+    if (fromSec !== undefined && toSec !== undefined && fromSec > toSec) {
+      throw new BtcTurkApiError('from cannot be after to.', {
+        status: 400,
+        source: 'local',
+        code: 1038,
+        apiMessage: 'INVALID_REQUEST_ERROR'
+      });
+    }
+    return this.request({
+      method: 'GET',
+      baseUrl: this.config.graphBaseUrl,
+      path: '/v1/ohlcs',
+      query: { pair: safePair, from: fromSec, to: toSec },
+      rawResponse: true
+    });
+  }
+
+  async getFiatTransactions(params = {}) {
+    this.#assertKriptoPlatform('GET /api/v1/users/transactions/fiat');
+    const rawTypes = cleanParam(params.balanceTypes);
+    let balanceTypes;
+    if (rawTypes !== undefined) {
+      const list = Array.isArray(rawTypes) ? rawTypes : [rawTypes];
+      balanceTypes = list.map((t) => {
+        const lower = String(t).trim().toLowerCase();
+        if (!VALID_FIAT_BALANCE_TYPES.has(lower)) {
+          throw new BtcTurkApiError('balanceTypes entries must be "deposit" or "withdrawal".', {
+            status: 400,
+            source: 'local',
+            code: 1038,
+            apiMessage: 'INVALID_REQUEST_ERROR'
+          });
+        }
+        return lower;
+      });
+    }
+    const rawSymbols = cleanParam(params.currencySymbols);
+    const currencySymbols = rawSymbols !== undefined ? validateSymbolList(rawSymbols, 'currencySymbols') : undefined;
+    const startDate = cleanParam(params.startDate);
+    const endDate = cleanParam(params.endDate);
+    if (startDate !== undefined && endDate !== undefined && Number(startDate) > Number(endDate)) {
+      throw new BtcTurkApiError('startDate cannot be after endDate.', {
+        status: 400,
+        source: 'local',
+        code: 1038,
+        apiMessage: 'INVALID_REQUEST_ERROR'
+      });
+    }
+    return this.request({
+      method: 'GET',
+      path: '/api/v1/users/transactions/fiat',
+      query: { balanceTypes, currencySymbols, startDate, endDate },
+      auth: true,
+      requiredPermission: 'Account'
+    });
+  }
+
+  async getExchanges() {
+    this.#assertKriptoPlatform('GET /api/v1/exchanges');
+    return this.request({
+      method: 'GET',
+      path: '/api/v1/exchanges'
+    });
+  }
+
+  async listCryptoDepositDeclarations(params = {}) {
+    this.#assertKriptoPlatform('GET /api/v1/crypto-deposit-declarations');
+    const rawSymbol = cleanParam(params.currencySymbol);
+    const currencySymbol = rawSymbol !== undefined ? assertSafeSymbol(rawSymbol, 'currencySymbol', 10) : undefined;
+    const rawStatus = cleanParam(params.status);
+    let status;
+    if (rawStatus !== undefined) {
+      const list = Array.isArray(rawStatus) ? rawStatus : [rawStatus];
+      status = list.map((s) => {
+        const str = String(s).trim();
+        if (!VALID_DECLARATION_STATUSES.has(str)) {
+          throw new BtcTurkApiError(
+            `status entries must be one of: ${[...VALID_DECLARATION_STATUSES].join(', ')}.`,
+            { status: 400, source: 'local', code: 1038, apiMessage: 'INVALID_REQUEST_ERROR' }
+          );
+        }
+        return str;
+      });
+    }
+    if (params.page !== undefined && params.page !== null) {
+      const p = Number(params.page);
+      if (!Number.isSafeInteger(p) || p < 1 || typeof params.page === 'boolean') {
+        throw new BtcTurkApiError('page must be an integer >= 1.', {
+          status: 400,
+          source: 'local',
+          code: 1038,
+          apiMessage: 'INVALID_REQUEST_ERROR'
+        });
+      }
+    }
+    if (params.pageSize !== undefined && params.pageSize !== null) {
+      const ps = Number(params.pageSize);
+      if (!Number.isSafeInteger(ps) || ps < 1 || ps > 100 || typeof params.pageSize === 'boolean') {
+        throw new BtcTurkApiError('pageSize must be between 1 and 100.', {
+          status: 400,
+          source: 'local',
+          code: 1038,
+          apiMessage: 'INVALID_REQUEST_ERROR'
+        });
+      }
+    }
+    const rawOrderBy = cleanParam(params.orderBy);
+    const orderBy = rawOrderBy !== undefined ? assertSafeSymbol(rawOrderBy, 'orderBy', 32) : undefined;
+
+    return this.request({
+      method: 'GET',
+      path: '/api/v1/crypto-deposit-declarations',
+      query: {
+        currencySymbol,
+        status,
+        page: params.page,
+        pageSize: params.pageSize,
+        orderBy
+      },
+      auth: true,
+      requiredPermission: 'Crypto Asset Withdrawal',
+      rawResponse: true
+    });
+  }
+
+  async confirmCryptoDepositDeclaration(input = {}) {
+    this.#assertKriptoPlatform('POST /api/v1/crypto-deposit-declarations/confirm');
+    const body = validateDepositDeclarationInput(input);
+    return this.request({
+      method: 'POST',
+      path: '/api/v1/crypto-deposit-declarations/confirm',
+      body,
+      auth: true,
+      requiredPermission: 'Crypto Asset Withdrawal'
+    });
+  }
 }
+
+export { BtcTurkClient as BtcTurkGlobalClient };

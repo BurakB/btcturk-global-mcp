@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { loadConfig, parseMaxOrderNotional, resolveMaxOrderNotional, saveCredentials } from '../server/config.mjs';
-import { createKeychain } from '../server/keychain.mjs';
+import { createKeychain, getKeychainAccount } from '../server/keychain.mjs';
 
 test('createKeychain invokes OS-specific commands for darwin, linux, and win32', () => {
   const calls = [];
@@ -69,7 +69,9 @@ test('saveCredentials uses keychain when available and loadConfig reads secret b
     assert.equal(saved.secretStorage, 'keychain');
 
     const rawJson = JSON.parse(fs.readFileSync(credFile, 'utf8'));
-    assert.equal(rawJson.secretStorage, 'keychain');
+    assert.equal(rawJson.defaultPlatform, 'global');
+    assert.equal(rawJson.platforms?.global?.secretStorage, 'keychain');
+    assert.equal(rawJson.platforms?.global?.apiSecret, undefined);
     assert.equal(rawJson.apiSecret, undefined);
 
     const cfg = loadConfig({ BTCTURK_CREDENTIALS_FILE: credFile }, { keychain: mockKc });
@@ -460,5 +462,74 @@ test('loadConfig fails closed on malformed BTCTURK_MAX_ORDER_NOTIONAL, invalid B
     assert.equal(badCfg.wsUrl, 'wss://ws.global.btcturk.com');
     assert.match(badCfg.configError, /BTCTURK_WS_URL/);
     assert.match(badCfg.credentialError, /BTCTURK_WS_URL/);
+  }
+});
+
+test('Dual-platform config isolates Global and Kripto credentials, keychain accounts, and fails closed on invalid BTCTURK_PLATFORM/Kripto URLs', () => {
+  assert.equal(getKeychainAccount('global'), 'global-api-secret');
+  assert.equal(getKeychainAccount('kripto'), 'kripto-api-secret');
+
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'btcturk-dual-'));
+  const credFile = path.join(tmpDir, 'credentials.json');
+  const store = new Map();
+  const makeMockKc = (acct) => ({
+    isSupported: () => true,
+    saveSecret: (sec) => {
+      store.set(acct, sec);
+      return true;
+    },
+    loadSecret: () => store.get(acct) ?? null
+  });
+  const globalKc = makeMockKc('global-api-secret');
+  const kriptoKc = makeMockKc('kripto-api-secret');
+
+  try {
+    saveCredentials(
+      { platform: 'global', apiKey: 'pk_global', apiSecret: 'Z2xvYmFsX3NlY3JldA==' },
+      credFile,
+      { useKeychain: true, keychain: globalKc, env: {} }
+    );
+    saveCredentials(
+      { platform: 'kripto', defaultPlatform: 'kripto', apiKey: 'pk_kripto', apiSecret: 'a3JpcHRvX3NlY3JldA==' },
+      credFile,
+      { useKeychain: true, keychain: kriptoKc, env: {} }
+    );
+
+    const cfg = loadConfig(
+      { BTCTURK_CREDENTIALS_FILE: credFile },
+      { keychain: globalKc, kriptoKeychain: kriptoKc }
+    );
+    assert.equal(cfg.defaultPlatform, 'kripto');
+    assert.equal(cfg.platform, 'kripto');
+    assert.equal(cfg.apiKey, 'pk_kripto');
+    assert.equal(cfg.apiSecret, 'a3JpcHRvX3NlY3JldA==');
+    assert.equal(cfg.platforms.global.apiKey, 'pk_global');
+    assert.equal(cfg.platforms.global.apiSecret, 'Z2xvYmFsX3NlY3JldA==');
+    assert.equal(cfg.platforms.global.restBaseUrl, 'https://api.global.btcturk.com');
+    assert.equal(cfg.platforms.kripto.restBaseUrl, 'https://api.btcturk.com');
+    assert.equal(cfg.platforms.kripto.graphBaseUrl, 'https://graph-api.btcturk.com');
+    assert.equal(cfg.platforms.kripto.wsUrl, 'wss://ws-feed-pro.btcturk.com');
+
+    // Invalid BTCTURK_PLATFORM fails closed to global with configError
+    const badPlat = loadConfig({
+      BTCTURK_PLATFORM: 'futures',
+      BTCTURK_CREDENTIALS_FILE: '/nonexistent',
+      BTCTURK_DISABLE_KEYCHAIN: 'true'
+    });
+    assert.equal(badPlat.defaultPlatform, 'global');
+    assert.match(badPlat.configError, /BTCTURK_PLATFORM/);
+
+    // Invalid Kripto Graph/REST/WS URL fails closed to defaults
+    const badKriptoUrl = loadConfig({
+      BTCTURK_PLATFORM: 'kripto',
+      BTCTURK_KRIPTO_GRAPH_BASE_URL: 'ftp://bad.example',
+      BTCTURK_CREDENTIALS_FILE: '/nonexistent',
+      BTCTURK_DISABLE_KEYCHAIN: 'true'
+    });
+    assert.equal(badKriptoUrl.platforms.kripto.graphBaseUrl, 'https://graph-api.btcturk.com');
+    assert.match(badKriptoUrl.configError, /BTCTURK_KRIPTO_GRAPH_BASE_URL/);
+    assert.match(badKriptoUrl.credentialError, /BTCTURK_KRIPTO_GRAPH_BASE_URL/);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

@@ -1,17 +1,17 @@
 {
   "manifest_version": "0.3",
-  "name": "btcturk-global",
-  "display_name": "BtcTurk Global Trading",
-  "version": "0.9.3",
-  "description": "Unofficial community plugin to trade spot markets, inspect order books, manage orders and balances, and stream realtime WebSocket events on BtcTurk Global.",
+  "name": "btcturk-mcp",
+  "display_name": "BtcTurk Trading & Market Data",
+  "version": "1.0.0",
+  "description": "Unofficial community plugin to trade spot markets, inspect order books and Klines, manage orders, balances, and Travel Rule declarations, and stream realtime WebSocket events on BtcTurk Global and BtcTurk Kripto.",
   "author": {
     "name": "BurakB",
     "url": "https://github.com/BurakB"
   },
-  "homepage": "https://github.com/BurakB/btcturk-global-mcp",
+  "homepage": "https://github.com/BurakB/btcturk-mcp",
   "repository": {
     "type": "git",
-    "url": "https://github.com/BurakB/btcturk-global-mcp.git"
+    "url": "https://github.com/BurakB/btcturk-mcp.git"
   },
   "license": "MIT",
   "icon": "assets/logo.png",
@@ -28,8 +28,11 @@
       "command": "node",
       "args": ["${__dirname}/server/index.mjs"],
       "env": {
+        "BTCTURK_PLATFORM": "${user_config.default_platform}",
         "BTCTURK_API_KEY": "${user_config.api_key}",
         "BTCTURK_API_SECRET": "${user_config.api_secret}",
+        "BTCTURK_KRIPTO_API_KEY": "${user_config.kripto_api_key}",
+        "BTCTURK_KRIPTO_API_SECRET": "${user_config.kripto_api_secret}",
         "BTCTURK_ALLOW_TRADING": "${user_config.allow_trading}",
         "BTCTURK_ALLOW_WITHDRAWALS": "${user_config.allow_withdrawals}",
         "BTCTURK_MAX_ORDER_NOTIONAL": "${user_config.max_order_notional}"
@@ -37,6 +40,14 @@
     }
   },
   "user_config": {
+    "default_platform": {
+      "type": "string",
+      "title": "Default Platform",
+      "description": "Default BtcTurk platform ('global' or 'kripto'). Both platforms remain selectable per tool call.",
+      "default": "global",
+      "required": false,
+      "sensitive": false
+    },
     "api_key": {
       "type": "string",
       "title": "BtcTurk Global API Public Key",
@@ -47,7 +58,21 @@
     "api_secret": {
       "type": "string",
       "title": "BtcTurk Global API Secret",
-      "description": "Base64-encoded private key used for HMAC-SHA256 signing.",
+      "description": "Base64-encoded Global private key used for HMAC-SHA256 signing.",
+      "required": false,
+      "sensitive": true
+    },
+    "kripto_api_key": {
+      "type": "string",
+      "title": "BtcTurk Kripto API Public Key",
+      "description": "Public key (X-PCK) from https://kripto.btcturk.com/hesap/api-erisimi. Optional for public market data.",
+      "required": false,
+      "sensitive": false
+    },
+    "kripto_api_secret": {
+      "type": "string",
+      "title": "BtcTurk Kripto API Secret",
+      "description": "Base64-encoded Kripto private key used for HMAC-SHA256 signing.",
       "required": false,
       "sensitive": true
     },

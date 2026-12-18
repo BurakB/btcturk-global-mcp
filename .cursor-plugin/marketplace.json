@@ -1,16 +1,16 @@
 {
-  "name": "btcturk-global-marketplace",
+  "name": "btcturk-mcp-marketplace",
   "owner": {
     "name": "BurakB"
   },
   "metadata": {
-    "description": "BtcTurk Global spot trading and market data plugin for Cursor."
+    "description": "BtcTurk Global & BtcTurk Kripto spot trading and market data plugin for Cursor."
   },
   "plugins": [
     {
-      "name": "btcturk-global",
+      "name": "btcturk-mcp",
       "source": "./",
-      "description": "Trade spot markets, inspect order books, manage orders and balances, and stream realtime WebSocket events on BtcTurk Global."
+      "description": "Trade spot markets, inspect order books and Klines, manage orders and balances, and stream realtime WebSocket events on BtcTurk Global and BtcTurk Kripto."
     }
   ]
 }

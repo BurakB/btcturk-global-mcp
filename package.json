@@ -1,24 +1,24 @@
 {
-  "name": "btcturk-global-mcp",
-  "version": "0.9.3",
-  "description": "Unofficial community universal cross-platform AI agent plugin and zero-dependency MCP server for trading and market data on the BtcTurk Global API.",
+  "name": "btcturk-mcp",
+  "version": "1.0.0",
+  "description": "Unofficial community universal cross-platform AI agent plugin and zero-dependency MCP server for trading and market data on the BtcTurk Global and BtcTurk Kripto APIs.",
   "author": {
     "name": "BurakB",
     "url": "https://github.com/BurakB"
   },
-  "homepage": "https://github.com/BurakB/btcturk-global-mcp#readme",
+  "homepage": "https://github.com/BurakB/btcturk-mcp#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/BurakB/btcturk-global-mcp.git"
+    "url": "git+https://github.com/BurakB/btcturk-mcp.git"
   },
   "bugs": {
-    "url": "https://github.com/BurakB/btcturk-global-mcp/issues"
+    "url": "https://github.com/BurakB/btcturk-mcp/issues"
   },
   "type": "module",
   "main": "./server/index.mjs",
   "bin": {
-    "btcturk-global-mcp": "./bin/btcturk-global-mcp.mjs",
-    "btcturk-global-install": "./bin/install.mjs"
+    "btcturk-mcp": "./bin/btcturk-mcp.mjs",
+    "btcturk-install": "./bin/install.mjs"
   },
   "scripts": {
     "start": "node ./server/index.mjs",
@@ -26,7 +26,7 @@
     "pack:mcpb": "node ./scripts/pack-mcpb.mjs",
     "install:agent": "node ./bin/install.mjs",
     "smoke": "node ./scripts/smoke-live.mjs",
-    "docker:build": "docker build --target runtime -t btcturk-global-mcp:latest .",
+    "docker:build": "docker build --target runtime -t btcturk-mcp:latest .",
     "docker:test": "sh ./scripts/docker-test.sh",
     "docker:smoke": "sh ./scripts/docker-test.sh --live",
     "verify": "npm test && npm run pack:mcpb"
@@ -34,6 +34,8 @@
   "keywords": [
     "btcturk",
     "btcturk-global",
+    "btcturk-kripto",
+    "btcturk-mcp",
     "crypto",
     "trading",
     "mcp",

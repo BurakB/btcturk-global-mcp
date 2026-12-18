@@ -1,30 +1,44 @@
 import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { loadConfig } from './config.mjs';
-import { BtcTurkGlobalClient } from './client.mjs';
+import { BtcTurkClient } from './client.mjs';
 import { startMcpStdioServer } from './mcp-server.mjs';
 import { createResourcesAndPrompts } from './resources.mjs';
 import { createTools } from './tools.mjs';
 
-function sanitizeDiagnostic(text, secret) {
+function sanitizeDiagnostic(text, secrets) {
   let out = String(text ?? '');
-  const clean = typeof secret === 'string' ? secret.trim() : '';
-  if (clean) {
-    const hex = Buffer.from(clean, 'utf8').toString('hex');
-    out = out.split(clean).join('[REDACTED]').split(hex).join('[REDACTED]');
+  for (const secret of secrets) {
+    const clean = typeof secret === 'string' ? secret.trim() : '';
+    if (clean) {
+      const hex = Buffer.from(clean, 'utf8').toString('hex');
+      out = out.split(clean).join('[REDACTED]').split(hex).join('[REDACTED]');
+    }
   }
   return out;
 }
 
 export function startServer(env = process.env) {
   const config = loadConfig(env);
+  const secrets = [
+    config.platforms?.global?.apiSecret,
+    config.platforms?.kripto?.apiSecret,
+    config.apiSecret
+  ];
   if (config.securityWarning) {
     process.stderr.write(
-      `[btcturk-global-mcp] Security warning: ${sanitizeDiagnostic(config.securityWarning, config.apiSecret)}\n`
+      `[btcturk-mcp] Security warning: ${sanitizeDiagnostic(config.securityWarning, secrets)}\n`
     );
   }
-  const client = new BtcTurkGlobalClient({ config });
-  const toolRegistry = createTools({ client, config });
+  const clients = {
+    global: new BtcTurkClient({ config, platform: 'global' }),
+    kripto: new BtcTurkClient({ config, platform: 'kripto' })
+  };
+  const toolRegistry = createTools({
+    client: clients[config.defaultPlatform] ?? clients.global,
+    clients,
+    config
+  });
   const resourceRegistry = createResourcesAndPrompts();
 
   return startMcpStdioServer({
@@ -45,8 +59,11 @@ if (typeof process !== 'undefined' && Array.isArray(process.argv) && process.arg
 
 if (isDirectRun) {
   process.on('unhandledRejection', (reason) => {
-    const msg = sanitizeDiagnostic(reason?.message || reason, process.env.BTCTURK_API_SECRET);
-    process.stderr.write(`[btcturk-global-mcp] Unhandled rejection: ${msg}\n`);
+    const msg = sanitizeDiagnostic(reason?.message || reason, [
+      process.env.BTCTURK_API_SECRET,
+      process.env.BTCTURK_KRIPTO_API_SECRET
+    ]);
+    process.stderr.write(`[btcturk-mcp] Unhandled rejection: ${msg}\n`);
   });
   startServer();
 }

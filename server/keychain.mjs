@@ -1,7 +1,16 @@
 import { execFileSync } from 'node:child_process';
 
-const DEFAULT_SERVICE = 'btcturk-global-mcp';
+const DEFAULT_SERVICE = 'btcturk-mcp';
 const DEFAULT_ACCOUNT = 'api-secret';
+
+/**
+ * Returns the platform-scoped OS keychain account name.
+ * @param {'global' | 'kripto'} [platform='global']
+ * @returns {string}
+ */
+export function getKeychainAccount(platform = 'global') {
+  return platform === 'kripto' ? 'kripto-api-secret' : 'global-api-secret';
+}
 const DEFAULT_EXEC_TIMEOUT_MS = 10_000;
 const KEYCHAIN_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const CONTROL_CHAR_PATTERN = /[\x00-\x1f\x7f]/;
@@ -123,7 +132,7 @@ export function createKeychain(options = {}) {
       if (platform === 'linux') {
         runExec(
           'secret-tool',
-          ['store', '--label=BtcTurk Global API Secret', 'service', service, 'account', account],
+          ['store', '--label=BtcTurk API Secret', 'service', service, 'account', account],
           { input: clean, stdio: ['pipe', 'pipe', 'pipe'], timeout: timeoutMs }
         );
         return true;

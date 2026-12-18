@@ -9,7 +9,7 @@
       document.querySelector('meta[name="color-scheme"]').content = localStorage.getItem("color-scheme") ?? "light dark";
     } catch {}
   </script>
-  <title>BtcTurk Global Agent Plugin — Setup Guide</title>
+  <title>BtcTurk Universal Agent Plugin (btcturk-mcp) — Setup Guide</title>
   <style>
     :root {
       color-scheme: light dark;
@@ -795,7 +795,7 @@
           <path d="M40 36h27c11 0 18 5.5 18 14 0 5.5-3 9.7-8.2 11.7 6.8 1.8 10.7 6.7 10.7 13.5 0 9.6-7.6 15.8-19.5 15.8H40V36zm11.5 22.5H65c5.4 0 8.5-2.5 8.5-6.7 0-4.3-3.1-6.6-8.5-6.6H51.5v13.3zm0 23.3h15.2c5.9 0 9.3-2.7 9.3-7.3 0-4.7-3.4-7.2-9.3-7.2H51.5v14.5z" fill="#F8FAFC"/>
           <circle cx="94" cy="36" r="7" fill="#22D3EE"/>
         </svg>
-        <span data-i18n="brandTitle">BtcTurk Global Agent Plugin</span>
+        <span data-i18n="brandTitle">BtcTurk MCP Agent Plugin</span>
       </a>
 
       <div class="controls-group">
@@ -826,18 +826,20 @@
 
     <main id="main">
       <section class="intro">
-        <h1 data-i18n="pageHeading">Install &amp; Trade on BtcTurk Global</h1>
+        <h1 data-i18n="pageHeading">Install &amp; Trade on BtcTurk Global &amp; Kripto</h1>
         <p class="lead" data-i18n="pageLead">
-          Zero-dependency MCP server and cross-platform plugin built strictly from the BtcTurk Global API documentation. Works for public market data without keys, or full spot trading with OS keychain protection.
+          Zero-dependency MCP server and cross-platform plugin built strictly from the BtcTurk Global and BtcTurk Kripto API documentation. Works for public market data without keys, or full spot trading with OS keychain protection.
         </p>
         <p class="meta-line" data-i18n="unofficialNote">
           Unofficial community open-source project — not affiliated with or endorsed by BtcTurk.
         </p>
         <p class="meta-line">
           <span data-i18n="docTruth">Authoritative API docs:</span>
-          <a href="https://global.btcturk.com/apidoc/llms-full.txt" target="_blank" rel="noopener">llms-full.txt</a>
+          <a href="https://global.btcturk.com/apidoc/llms-full.txt" target="_blank" rel="noopener">Global Docs</a>
           ·
-          <a href="https://github.com/BurakB/btcturk-global-mcp" target="_blank" rel="noopener">GitHub</a>
+          <a href="https://docs.btcturk.com" target="_blank" rel="noopener">Kripto Docs</a>
+          ·
+          <a href="https://github.com/BurakB/btcturk-mcp" target="_blank" rel="noopener">GitHub</a>
           ·
           <a href="../INSTALL.md">INSTALL.md</a>
           ·
@@ -848,13 +850,13 @@
       <section class="section" id="step-overview">
         <h2 data-i18n="s0Heading">1. What This MCP Server Does &amp; Architecture</h2>
         <p data-i18n="s0Intro">
-          This local MCP server acts as a zero-dependency Node.js (>= 20) bridge between AI agent hosts and the BtcTurk Global API, exposing 29 structured tools, 3 API reference resources, and 4 guided trading/analysis prompts.
+          This local MCP server acts as a zero-dependency Node.js (>= 20) bridge between AI agent hosts and the BtcTurk Global &amp; Kripto APIs, exposing 35 structured tools, 3 API reference resources, and 4 guided trading/analysis prompts.
         </p>
         <ul>
-          <li data-i18n="s0Cap1">Public Market Data (no key needed): Fetch tickers, order books, recent trades, pair limits (exchangeinfo), crypto channels, and server time.</li>
-          <li data-i18n="s0Cap2">Account &amp; History: Inspect balances, open and historical orders, confirmed trade/crypto ledgers, daily volumes, and NTP clock-sync diagnostics.</li>
-          <li data-i18n="s0Cap3">Pre-Trade Validation &amp; Spot Orders: Validate orders locally with BigInt precision (scale, minExchangeValue, maxPrice/minPrice, market-buy quote rule, 1134 stop-order check) and simulate order-book slippage before placing or cancelling orders.</li>
-          <li data-i18n="s0Cap4">Crypto Wallet &amp; Withdrawals (disabled by default): Read deposit/whitelisted addresses and optionally enable withdrawals via BTCTURK_ALLOW_WITHDRAWALS=true.</li>
+          <li data-i18n="s0Cap1">Public Market Data &amp; Graph Klines (no key needed): Fetch tickers, order books, recent trades, pair limits (exchangeinfo), Kripto Klines/OHLC, crypto channels, exchanges, and server time.</li>
+          <li data-i18n="s0Cap2">Account &amp; History: Inspect balances, open and historical orders, confirmed trade/crypto/fiat ledgers, daily volumes, and NTP clock-sync diagnostics.</li>
+          <li data-i18n="s0Cap3">Pre-Trade Validation &amp; Spot Orders: Validate orders locally with BigInt precision (scale, minExchangeValue, maxPrice/minPrice, market-buy quote rule, Kripto stop orders / Global 1134 check) and simulate order-book slippage before placing or cancelling orders.</li>
+          <li data-i18n="s0Cap4">Crypto Wallet, Travel Rule &amp; Withdrawals (disabled by default): Read deposit/whitelisted addresses, confirm Kripto Travel Rule deposit declarations (dryRun supported), and optionally enable withdrawals via BTCTURK_ALLOW_WITHDRAWALS=true.</li>
           <li data-i18n="s0Cap5">Realtime WebSocket &amp; Built-in Docs: Connect over pure Node.js RFC 6455 TLS (HTTP/1.1 ALPN) for public tickers/orderbooks and authenticated type-114 account events.</li>
         </ul>
 
@@ -862,8 +864,8 @@
         <figure class="diagram-figure">
           <div class="diagram-frame" tabindex="0" role="region" aria-labelledby="arch-caption">
             <svg class="diagram-svg" viewBox="0 0 820 456" role="img" aria-labelledby="arch-svg-title arch-svg-desc">
-              <title id="arch-svg-title" data-i18n="archSvgTitle">BtcTurk Global MCP Server Architecture</title>
-              <desc id="arch-svg-desc" data-i18n="archSvgDesc">Three-tier local bridge showing AI agent hosts communicating over JSON-RPC stdio with the Node.js MCP server, security/validation guardrails, and direct HTTPS/WebSocket connections to BtcTurk Global API.</desc>
+              <title id="arch-svg-title" data-i18n="archSvgTitle">BtcTurk MCP Server Architecture</title>
+              <desc id="arch-svg-desc" data-i18n="archSvgDesc">Three-tier local bridge showing AI agent hosts communicating over JSON-RPC stdio with the Node.js MCP server, security/validation guardrails, and direct HTTPS/WebSocket connections to BtcTurk Global &amp; Kripto APIs.</desc>
               <defs>
                 <marker id="arrow-end" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
                   <path d="M0 1 L9 5 L0 9 Z" fill="var(--accent)" />
@@ -896,7 +898,7 @@
               <line x1="400" y1="173" x2="420" y2="173" stroke="var(--accent)" stroke-width="1.5" marker-end="url(#arrow-end)" />
 
               <rect x="422" y="150" width="366" height="46" rx="6" fill="var(--surface)" stroke="var(--border)" stroke-width="1" />
-              <text x="605" y="170" text-anchor="middle" fill="var(--ink)" font-size="12.5" font-weight="650" data-i18n="diagSurfaceTitle">29 Tools · 3 Resources · 4 Prompts</text>
+              <text x="605" y="170" text-anchor="middle" fill="var(--ink)" font-size="12.5" font-weight="650" data-i18n="diagSurfaceTitle">35 Tools · 3 Resources · 4 Prompts</text>
               <text x="605" y="187" text-anchor="middle" fill="var(--ink-muted)" font-size="11" class="svg-mono">server/tools.mjs + server/resources.mjs</text>
 
               <!-- Row 2B: Guardrails -->
@@ -922,7 +924,7 @@
 
               <!-- Row 2C: Transport -->
               <rect x="32" y="278" width="370" height="48" rx="6" fill="var(--surface)" stroke="var(--border)" stroke-width="1" />
-              <text x="217" y="298" text-anchor="middle" fill="var(--ink)" font-size="12.5" font-weight="650" data-i18n="diagRestTitle">REST Client (9 Public + 17 Private)</text>
+              <text x="217" y="298" text-anchor="middle" fill="var(--ink)" font-size="12.5" font-weight="650" data-i18n="diagRestTitle">Dual-Platform REST + Graph Client</text>
               <text x="217" y="315" text-anchor="middle" fill="var(--ink-muted)" font-size="10.5" data-i18n="diagRestSub">server/client.mjs · Idempotency IDs · GET-only 429 retry</text>
 
               <rect x="418" y="278" width="370" height="48" rx="6" fill="var(--surface)" stroke="var(--border)" stroke-width="1" />
@@ -940,16 +942,16 @@
 
               <!-- Tier 3: Exchange -->
               <rect x="16" y="380" width="386" height="62" rx="8" fill="var(--surface)" stroke="var(--border)" stroke-width="1.5" />
-              <text x="209" y="405" text-anchor="middle" fill="var(--ink)" font-size="13.5" font-weight="700" data-i18n="diagApiTitle">BtcTurk Global REST API</text>
-              <text x="209" y="425" text-anchor="middle" fill="var(--accent)" font-size="12" class="svg-mono">https://api.global.btcturk.com</text>
+              <text x="209" y="405" text-anchor="middle" fill="var(--ink)" font-size="13.5" font-weight="700" data-i18n="diagApiTitle">BtcTurk Global &amp; Kripto REST</text>
+              <text x="209" y="425" text-anchor="middle" fill="var(--accent)" font-size="12" class="svg-mono">api.global.btcturk.com / api.btcturk.com</text>
 
               <rect x="418" y="380" width="386" height="62" rx="8" fill="var(--surface)" stroke="var(--border)" stroke-width="1.5" />
-              <text x="611" y="405" text-anchor="middle" fill="var(--ink)" font-size="13.5" font-weight="700" data-i18n="diagWssTitle">BtcTurk Global WebSocket API</text>
-              <text x="611" y="425" text-anchor="middle" fill="var(--accent)" font-size="12" class="svg-mono">wss://ws.global.btcturk.com</text>
+              <text x="611" y="405" text-anchor="middle" fill="var(--ink)" font-size="13.5" font-weight="700" data-i18n="diagWssTitle">BtcTurk Global &amp; Kripto WebSocket</text>
+              <text x="611" y="425" text-anchor="middle" fill="var(--accent)" font-size="12" class="svg-mono">ws.global.btcturk.com / ws-feed-pro.btcturk.com</text>
             </svg>
           </div>
           <figcaption id="arch-caption" data-i18n="archCaption">
-            API secrets never leave your machine and never enter the LLM context: requests are validated and signed locally before talking directly to BtcTurk Global.
+            API secrets never leave your machine and never enter the LLM context: requests are validated and signed locally before talking directly to BtcTurk Global &amp; Kripto.
           </figcaption>
         </figure>
 
@@ -1024,7 +1026,7 @@
       <section class="section" id="step-apikey">
         <h2 data-i18n="s2Heading">3. Optional: Create an API Key &amp; Choose Permissions</h2>
         <p data-i18n="s2Intro">
-          For account balances, open orders, trading, or private WebSocket streams: log in at global.btcturk.com first, then open global.btcturk.com/account/api-access.
+          For account balances, open orders, trading, or private WebSocket streams: log in at global.btcturk.com (Global) or kripto.btcturk.com (Kripto) first, then open global.btcturk.com/account/api-access or kripto.btcturk.com/hesap/api-erisimi.
         </p>
         <div class="callout">
           <p data-i18n="s2RedirectNote">
@@ -1034,7 +1036,7 @@
 
         <div tabindex="0" role="region" aria-labelledby="perm-caption" class="table-wrapper">
           <table id="perm-table">
-            <caption id="perm-caption" data-i18n="permCaption">BtcTurk Global API Key Permission Groups</caption>
+            <caption id="perm-caption" data-i18n="permCaption">BtcTurk Global &amp; Kripto API Key Permission Groups</caption>
             <thead>
               <tr>
                 <th scope="col" data-i18n="permCol1">Permission Group</th>
@@ -1055,17 +1057,17 @@
               </tr>
               <tr>
                 <th scope="row">Account</th>
-                <td><code>GET /api/v1/users/transactions/trade</code>, <code>crypto</code>, <code>GET /api/v1/volumes</code></td>
+                <td><code>GET /api/v1/users/transactions/trade</code>, <code>crypto</code>, <code>fiat</code> (Kripto), <code>volumes</code></td>
                 <td data-i18n="permUse3">Fill history, confirmed crypto ledger, and daily volumes</td>
               </tr>
               <tr>
                 <th scope="row">WebSocket</th>
-                <td><code>wss://ws.global.btcturk.com</code> (type <code>114</code>)</td>
+                <td><code>wss://ws.global.btcturk.com</code> / <code>wss://ws-feed-pro.btcturk.com</code> (type <code>114</code>)</td>
                 <td data-i18n="permUse4">Realtime balance, match, and trade pushes</td>
               </tr>
               <tr>
                 <th scope="row">Crypto Asset Withdrawal</th>
-                <td><code>GET /api/v1/crypto-deposit-addresses*</code>, <code>crypto-withdrawal-addresses*</code>, <code>POST/GET /api/v1/crypto-withdrawals*</code></td>
+                <td><code>crypto-deposit-addresses*</code>, <code>crypto-deposit-declarations*</code> (Kripto), <code>crypto-withdrawal*</code></td>
                 <td data-i18n="permUse5">Address lookups and withdrawals (keep off unless needed; disabled in plugin by default)</td>
               </tr>
             </tbody>
@@ -1100,7 +1102,7 @@
           <div class="fields-row">
             <div class="field">
               <label for="repo-path" data-i18n="labelRepoPath">Repository directory path</label>
-              <input type="text" id="repo-path" value="/path/to/btcturk-global-mcp" placeholder="/path/to/btcturk-global-mcp" autocomplete="off" spellcheck="false">
+              <input type="text" id="repo-path" value="/path/to/btcturk-mcp" placeholder="/path/to/btcturk-mcp" autocomplete="off" spellcheck="false">
               <p class="field-help" data-i18n="helpRepoPath">Local folder containing server/index.mjs and bin/install.mjs.</p>
             </div>
             <div class="field">
@@ -1170,13 +1172,13 @@
             <tbody>
               <tr>
                 <th scope="row">Public REST &amp; WebSocket + Auth</th>
-                <td data-i18n="st1">Verified live (11/11 smoke + private balances/orders/WS 114)</td>
+                <td data-i18n="st1">Verified live (Global &amp; Kripto public REST + Graph + WS)</td>
                 <td data-i18n="st1Note">Live order placement/withdrawal intentionally not executed on real funds</td>
               </tr>
               <tr>
                 <th scope="row">Alpine Docker (node:24-alpine)</th>
-                <td data-i18n="st2">Verified live in read-only non-root container</td>
-                <td data-i18n="st2Note">28/28 unit tests + 11/11 public smoke + MCP stdio passed</td>
+                <td data-i18n="st2">Read-only non-root container suite</td>
+                <td data-i18n="st2Note">Offline unit/integration suite + MCP stdio conformance</td>
               </tr>
               <tr>
                 <th scope="row">Claude Desktop (.mcpb)</th>
@@ -1197,7 +1199,7 @@
         <h2 data-i18n="s5Heading">6. Critical Trading Rules &amp; Troubleshooting</h2>
         <div class="callout callout-warn">
           <p data-i18n="marketBuyWarn">
-            Market BUY quantity is measured in the quote currency (denominatorScale, e.g. USDT on BTCUSDT). Market SELL and all LIMIT orders measure quantity in the base currency (numeratorScale, e.g. BTC). Stop orders (stoplimit, stopmarket) are rejected by the API with code 1134.
+            Market/StopMarket BUY quantity is measured in the quote currency (denominatorScale, e.g. USDT on BTCUSDT or TRY on BTCTRY). Market/StopMarket SELL and all LIMIT/STOPLIMIT orders measure quantity in the base currency (numeratorScale, e.g. BTC). Stop orders (stoplimit, stopmarket with stopPrice) are supported on BtcTurk Kripto only and rejected on BtcTurk Global (1134).
           </p>
         </div>
 
@@ -1223,7 +1225,7 @@
                 <li><code>1122</code> — <code>FAILED_ORDER_WITH_OPEN_ORDERS</code>: <span data-i18n="err1122">Funds are locked in existing open orders.</span></li>
                 <li><code>1123</code> — <code>FAILED_MIN_TOTAL_AMOUNT</code>: <span data-i18n="err1123">Price * quantity is below the pair minExchangeValue.</span></li>
                 <li><code>1126</code> / <code>1127</code> — <span data-i18n="errScale">Price exceeds denominatorScale or quantity exceeds numeratorScale (denominatorScale for market buy).</span></li>
-                <li><code>1134</code> — <code>ORDER_METHOD_NOT_SUPPORTED</code>: <span data-i18n="err1134">Method disallowed on pair, or stop order attempted via API.</span></li>
+                <li><code>1134</code> — <code>ORDER_METHOD_NOT_SUPPORTED</code>: <span data-i18n="err1134">Method disallowed on pair, or stop order attempted on BtcTurk Global (stop orders require platform="kripto").</span></li>
                 <li><code>1226</code> / <code>1227</code> — <span data-i18n="errPriceFilter">Limit buy above filters[].maxPrice or limit sell below filters[].minPrice.</span></li>
                 <li><code>1246</code> — <code>DUPLICATE_CLIENT_ORDER_ID</code>: <span data-i18n="err1246">newOrderClientId reused within 24h; inspect data.id or Open/All Orders before retrying.</span></li>
                 <li><code>8018</code> — <code>TOO_MANY_REQUESTS</code>: <span data-i18n="err8018">Rate limit exceeded (3 req / 500 ms and 60 req / 10 s); wait Retry-After seconds.</span></li>
@@ -1235,7 +1237,7 @@
             <summary data-i18n="acc3Title">WebSocket &amp; multi-cancel quirks</summary>
             <div class="accordion-body">
               <ul>
-                <li data-i18n="quirk1">WebSocket connects only over HTTP/1.1 ALPN to wss://ws.global.btcturk.com; login reply carries type 114 (not 115).</li>
+                <li data-i18n="quirk1">WebSocket connects only over HTTP/1.1 ALPN to wss://ws.global.btcturk.com (Global) or wss://ws-feed-pro.btcturk.com (Kripto); login reply carries type 114 (not 115).</li>
                 <li data-i18n="quirk2">Message 423 (User Trade) has no type field inside its payload object, and id is a 19-digit string.</li>
                 <li data-i18n="quirk3">Message 201 (Balance Updated) payload is opaque — re-read balances with btcturk_get_balances.</li>
                 <li data-i18n="quirk4">In 451/452, numLeft is unfilled base amount while denomLeft is total quote order value (not remainder).</li>
@@ -1255,7 +1257,7 @@
       const I18N = {
         en: {
           skipLink: "Skip to setup guide",
-          brandTitle: "BtcTurk Global Agent Plugin",
+          brandTitle: "BtcTurk MCP Agent Plugin",
           themeToDark: "Dark mode",
           themeToLight: "Light mode",
           tocTitle: "Setup Steps",
@@ -1265,26 +1267,26 @@
           toc3: "4. Platform Installer Builder",
           toc4: "5. Verify & First Prompt",
           toc5: "6. Rules & Troubleshooting",
-          pageHeading: "Install & Trade on BtcTurk Global",
-          pageLead: "Zero-dependency MCP server and cross-platform plugin built strictly from the BtcTurk Global API documentation. Works for public market data without keys, or full spot trading with OS keychain protection.",
+          pageHeading: "Install & Trade on BtcTurk Global & Kripto",
+          pageLead: "Zero-dependency MCP server and cross-platform plugin built strictly from the BtcTurk Global and BtcTurk Kripto API documentation. Works for public market data without keys, or full spot trading with OS keychain protection.",
           unofficialNote: "Unofficial community open-source project — not affiliated with or endorsed by BtcTurk.",
           docTruth: "Authoritative API docs:",
           s0Heading: "1. What This MCP Server Does & Architecture",
-          s0Intro: "This local MCP server acts as a zero-dependency Node.js (>= 20) bridge between AI agent hosts and the BtcTurk Global API, exposing 29 structured tools, 3 API reference resources, and 4 guided trading/analysis prompts.",
-          s0Cap1: "Public Market Data (no key needed): Fetch tickers, order books, recent trades, pair limits (exchangeinfo), crypto channels, and server time.",
-          s0Cap2: "Account & History: Inspect balances, open and historical orders, confirmed trade/crypto ledgers, daily volumes, and NTP clock-sync diagnostics.",
-          s0Cap3: "Pre-Trade Validation & Spot Orders: Validate orders locally with BigInt precision (scale, minExchangeValue, maxPrice/minPrice, market-buy quote rule, 1134 stop-order check) and simulate order-book slippage before placing or cancelling orders.",
-          s0Cap4: "Crypto Wallet & Withdrawals (disabled by default): Read deposit/whitelisted addresses and optionally enable withdrawals via BTCTURK_ALLOW_WITHDRAWALS=true.",
+          s0Intro: "This local MCP server acts as a zero-dependency Node.js (>= 20) bridge between AI agent hosts and the BtcTurk Global & Kripto APIs, exposing 35 structured tools, 3 API reference resources, and 4 guided trading/analysis prompts.",
+          s0Cap1: "Public Market Data & Graph Klines (no key needed): Fetch tickers, order books, recent trades, pair limits (exchangeinfo), Kripto Klines/OHLC, crypto channels, exchanges, and server time.",
+          s0Cap2: "Account & History: Inspect balances, open and historical orders, confirmed trade/crypto/fiat ledgers, daily volumes, and NTP clock-sync diagnostics.",
+          s0Cap3: "Pre-Trade Validation & Spot Orders: Validate orders locally with BigInt precision (scale, minExchangeValue, maxPrice/minPrice, market-buy quote rule, Kripto stop orders / Global 1134 check) and simulate order-book slippage before placing or cancelling orders.",
+          s0Cap4: "Crypto Wallet, Travel Rule & Withdrawals (disabled by default): Read deposit/whitelisted addresses, confirm Kripto Travel Rule deposit declarations (dryRun supported), and optionally enable withdrawals via BTCTURK_ALLOW_WITHDRAWALS=true.",
           s0Cap5: "Realtime WebSocket & Built-in Docs: Connect over pure Node.js RFC 6455 TLS (HTTP/1.1 ALPN) for public tickers/orderbooks and authenticated type-114 account events.",
           archHeading: "Architecture Diagram",
-          archSvgTitle: "BtcTurk Global MCP Server Architecture",
-          archSvgDesc: "Three-tier local bridge showing AI agent hosts communicating over JSON-RPC stdio with the Node.js MCP server, security/validation guardrails, and direct HTTPS/WebSocket connections to BtcTurk Global API.",
+          archSvgTitle: "BtcTurk MCP Server Architecture",
+          archSvgDesc: "Three-tier local bridge showing AI agent hosts communicating over JSON-RPC stdio with the Node.js MCP server, security/validation guardrails, and direct HTTPS/WebSocket connections to BtcTurk Global & Kripto APIs.",
           diagTier1Title: "1. AI Agent Hosts & Containers",
           diagTier1Line1: "Claude Desktop (.mcpb) · Claude Code / Cowork · Antigravity · Gemini CLI · Cursor · VS Code",
           diagTier1Line2: "Codex CLI · Windsurf · Cline · Zed · Read-only Alpine Docker (node:24-alpine)",
           diagTier2Title: "2. Local MCP Server (Zero-Dependency Node.js >= 20)",
           diagStdioTitle: "MCP Stdio Protocol Layer",
-          diagSurfaceTitle: "29 Tools · 3 Resources · 4 Prompts",
+          diagSurfaceTitle: "35 Tools · 3 Resources · 4 Prompts",
           diagBoxKeyTitle: "Keychain & Caps",
           diagBoxKeySub: "OS Keychain / 0600 JSON",
           diagBoxValTitle: "BigInt Validation",
@@ -1293,13 +1295,13 @@
           diagBoxAuthSub: "HMAC-SHA256 & X-Stamp",
           diagBoxRateTitle: "Rate Limit & Errors",
           diagBoxRateSub: "3/500ms · 60/10s · Hints",
-          diagRestTitle: "REST Client (9 Public + 17 Private)",
+          diagRestTitle: "Dual-Platform REST + Graph Client",
           diagRestSub: "server/client.mjs · Idempotency IDs · GET-only 429 retry",
           diagWsTitle: "Pure Node RFC 6455 TLS WebSocket",
           diagWsSub: "server/ws-client.mjs · HTTP/1.1 ALPN · Type 114 / 151",
-          diagApiTitle: "BtcTurk Global REST API",
-          diagWssTitle: "BtcTurk Global WebSocket API",
-          archCaption: "API secrets never leave your machine and never enter the LLM context: requests are validated and signed locally before talking directly to BtcTurk Global.",
+          diagApiTitle: "BtcTurk Global & Kripto REST",
+          diagWssTitle: "BtcTurk Global & Kripto WebSocket",
+          archCaption: "API secrets never leave your machine and never enter the LLM context: requests are validated and signed locally before talking directly to BtcTurk Global & Kripto.",
           whyHeading: "Why an MCP Server Instead of Scripts or a Standalone CLI?",
           whyIntro: "A standalone CLI paired with an agent skill can work if you only run terminal-enabled coding agents. For a real-money exchange API shared across desktop and IDE clients, an MCP server closes five critical gaps:",
           whyCaption: "Prompt + Scripts vs. Standalone CLI vs. MCP Server",
@@ -1335,9 +1337,9 @@
           copyBtn: "Copy",
           copiedBtn: "Copied",
           s2Heading: "3. Optional: Create an API Key & Choose Permissions",
-          s2Intro: "For account balances, open orders, trading, or private WebSocket streams: log in at global.btcturk.com first, then open global.btcturk.com/account/api-access.",
+          s2Intro: "For account balances, open orders, trading, or private WebSocket streams: log in at global.btcturk.com (Global) or kripto.btcturk.com (Kripto) first, then open global.btcturk.com/account/api-access or kripto.btcturk.com/hesap/api-erisimi.",
           s2RedirectNote: "If you open the API Access URL before signing in, the site lands on the home page after login. Open the API Access URL again once signed in.",
-          permCaption: "BtcTurk Global API Key Permission Groups",
+          permCaption: "BtcTurk Global & Kripto API Key Permission Groups",
           permCol1: "Permission Group",
           permCol2: "Endpoints",
           permCol3: "Required For",
@@ -1364,16 +1366,16 @@
           statusCol1: "Surface",
           statusCol2: "Verification Status",
           statusCol3: "Notes",
-          st1: "Verified live (11/11 smoke + private balances/orders/WS 114)",
+          st1: "Verified live (Global & Kripto public REST + Graph + WS)",
           st1Note: "Live order placement/withdrawal intentionally not executed on real funds",
-          st2: "Verified live in read-only non-root container",
-          st2Note: "28/28 unit tests + 11/11 public smoke + MCP stdio passed",
+          st2: "Read-only non-root container suite",
+          st2Note: "Offline unit/integration suite + MCP stdio conformance",
           st3: "Bundle & manifest validated offline; UI install unverified",
           st3Note: "Packed with PNG icon and user_config form",
           st4: "Manifests & installer tested offline; host UI unverified",
           st4Note: "Load in your target app to verify host discovery",
           s5Heading: "6. Critical Trading Rules & Troubleshooting",
-          marketBuyWarn: "Market BUY quantity is measured in the quote currency (denominatorScale, e.g. USDT on BTCUSDT). Market SELL and all LIMIT orders measure quantity in the base currency (numeratorScale, e.g. BTC). Stop orders (stoplimit, stopmarket) are rejected by the API with code 1134.",
+          marketBuyWarn: "Market/StopMarket BUY quantity is measured in the quote currency (denominatorScale, e.g. USDT on BTCUSDT or TRY on BTCTRY). Market/StopMarket SELL and all LIMIT/STOPLIMIT orders measure quantity in the base currency (numeratorScale, e.g. BTC). Stop orders (stoplimit, stopmarket with stopPrice) are supported on BtcTurk Kripto only and rejected on BtcTurk Global (1134).",
           acc1Title: "HTTP 401 Unauthorized — 5-step checklist",
           acc1Item1: "Check that X-PCK, X-Stamp, and X-Signature headers are present (handled automatically when both key and secret are loaded from the same source).",
           acc1Item2: "Sync system clock with UTC via NTP (default backward window 5000 ms, max 60000 ms via BTCTURK_NONCE_MS; fixed 5000 ms forward).",
@@ -1385,21 +1387,21 @@
           err1122: "Funds are locked in existing open orders.",
           err1123: "Price * quantity is below the pair minExchangeValue.",
           errScale: "Price exceeds denominatorScale or quantity exceeds numeratorScale (denominatorScale for market buy).",
-          err1134: "Method disallowed on pair, or stop order attempted via API.",
+          err1134: "Method disallowed on pair, or stop order attempted on BtcTurk Global (stop orders require platform=\"kripto\").",
           errPriceFilter: "Limit buy above filters[].maxPrice or limit sell below filters[].minPrice.",
           err1246: "newOrderClientId reused within 24h; inspect data.id or Open/All Orders before retrying.",
           err8018: "Rate limit exceeded (3 req / 500 ms and 60 req / 10 s); wait Retry-After seconds.",
           acc3Title: "WebSocket & multi-cancel quirks",
-          quirk1: "WebSocket connects only over HTTP/1.1 ALPN to wss://ws.global.btcturk.com; login reply carries type 114 (not 115).",
+          quirk1: "WebSocket connects only over HTTP/1.1 ALPN to wss://ws.global.btcturk.com (Global) or wss://ws-feed-pro.btcturk.com (Kripto); login reply carries type 114 (not 115).",
           quirk2: "Message 423 (User Trade) has no type field inside its payload object, and id is a 19-digit string.",
           quirk3: "Message 201 (Balance Updated) payload is opaque — re-read balances with btcturk_get_balances.",
           quirk4: "In 451/452, numLeft is unfilled base amount while denomLeft is total quote order value (not remainder).",
           quirk5: "DELETE /api/v1/order (cancel multiple) is non-atomic and can return HTTP 200 with success: false and data.uncancelledOrders.",
-          promptExample: "Check my BtcTurk Global status (btcturk_account_status), fetch the BTCUSDT ticker, and dry-run validate a 15 USDT market buy using btcturk_validate_order without placing any order."
+          promptExample: "Check my BtcTurk status (btcturk_account_status), fetch the BTCUSDT ticker on Global and BTCTRY ticker on Kripto, and dry-run validate a 15 USDT market buy using btcturk_validate_order without placing any order."
         },
         tr: {
           skipLink: "Kurulum rehberine atla",
-          brandTitle: "BtcTurk Global Ajan Eklentisi",
+          brandTitle: "BtcTurk MCP Ajan Eklentisi",
           themeToDark: "Koyu tema",
           themeToLight: "Açık tema",
           tocTitle: "Kurulum Adımları",
@@ -1409,26 +1411,26 @@
           toc3: "4. Platform Kurulum Oluşturucu",
           toc4: "5. Doğrulama & İlk Komut",
           toc5: "6. Kurallar & Sorun Giderme",
-          pageHeading: "BtcTurk Global Kurulum ve İşlem Rehberi",
-          pageLead: "BtcTurk Global API dokümantasyonundan birebir geliştirilen sıfır bağımlılıklı MCP sunucusu ve çoklu platform eklentisi. Public veriler için anahtar gerekmez; işlem için OS Keychain desteği sunar.",
+          pageHeading: "BtcTurk Global & Kripto Kurulum Rehberi",
+          pageLead: "BtcTurk Global ve BtcTurk Kripto API dokümantasyonundan geliştirilen sıfır bağımlılıklı MCP sunucusu ve çoklu platform eklentisi. Public veriler için anahtar gerekmez; işlem için OS Keychain desteği sunar.",
           unofficialNote: "Resmi olmayan, topluluk tarafından geliştirilen açık kaynaklı projedir — BtcTurk ile resmi bir bağı yoktur.",
           docTruth: "Yetkili API dokümanı:",
           s0Heading: "1. Bu MCP Sunucusu Ne Yapar ve Mimarisi",
-          s0Intro: "Bu yerel MCP sunucusu, yapay zeka ajan uygulamaları ile BtcTurk Global API arasında çalışan sıfır bağımlılıklı bir Node.js (>= 20) köprüsüdür; 29 araç, 3 API referans kaynağı ve 4 rehberli işlem/analiz promptu sunar.",
-          s0Cap1: "Public Piyasa Verileri (anahtar gerekmez): Parite fiyatları (ticker), emir defteri, son işlemler, parite sınırları (exchangeinfo), kripto ağ kanalları ve sunucu saati.",
-          s0Cap2: "Hesap ve Geçmiş: Bakiyeler, açık ve geçmiş emirler, onaylı işlem/kripto hareketleri, günlük hacimler ve NTP saat senkronu teşhisi.",
-          s0Cap3: "Ön Kontrol ve Spot Emirler: Emir göndermeden veya iptal etmeden önce BigInt hassasiyetinde yerel doğrulama (scale, minExchangeValue, maxPrice/minPrice, market alımda quote kuralı, 1134 stop-emir engeli) ve canlı emir defterinden slippage hesabı.",
-          s0Cap4: "Kripto Cüzdan ve Çekim (varsayılan kapalı): Yatırma ve kayıtlı çekim adreslerini okuma; yalnızca BTCTURK_ALLOW_WITHDRAWALS=true ile açıkça izin verilirse çekim talebi oluşturma.",
+          s0Intro: "Bu yerel MCP sunucusu, yapay zeka ajan uygulamaları ile BtcTurk Global ve Kripto API'leri arasında çalışan sıfır bağımlılıklı bir Node.js (>= 20) köprüsüdür; 35 araç, 3 API referans kaynağı ve 4 rehberli işlem/analiz promptu sunar.",
+          s0Cap1: "Public Piyasa Verileri ve Graph Mumları (anahtar gerekmez): Parite fiyatları (ticker), emir defteri, son işlemler, parite sınırları (exchangeinfo), Kripto Klines/OHLC, ağ kanalları, borsalar ve sunucu saati.",
+          s0Cap2: "Hesap ve Geçmiş: Bakiyeler, açık ve geçmiş emirler, onaylı işlem/kripto/fiat hareketleri, günlük hacimler ve NTP saat senkronu teşhisi.",
+          s0Cap3: "Ön Kontrol ve Spot Emirler: Emir göndermeden veya iptal etmeden önce BigInt hassasiyetinde yerel doğrulama (scale, minExchangeValue, maxPrice/minPrice, market alımda quote kuralı, Kripto stop emirleri / Global 1134 engeli) ve canlı emir defterinden slippage hesabı.",
+          s0Cap4: "Kripto Cüzdan, Travel Rule ve Çekim (varsayılan kapalı): Yatırma/çekim adreslerini okuma, Kripto Travel Rule yatırma beyanlarını onaylama (dryRun destekli) ve yalnızca BTCTURK_ALLOW_WITHDRAWALS=true ile çekim talebi oluşturma.",
           s0Cap5: "Gerçek Zamanlı WebSocket ve Yerleşik Dokümanlar: Saf Node.js RFC 6455 TLS (HTTP/1.1 ALPN) üzerinden public fiyat/emir defteri ve tip-114 kimlik doğrulamalı hesap akışları.",
           archHeading: "Genel Mimari Diyagramı",
-          archSvgTitle: "BtcTurk Global MCP Sunucusu Mimarisi",
-          archSvgDesc: "Yapay zeka ajan istemcilerinin JSON-RPC stdio ile Node.js MCP sunucusuna, güvenlik/doğrulama katmanlarına ve doğrudan BtcTurk Global HTTPS/WebSocket uç noktalarına bağlanan üç katmanlı mimarisi.",
+          archSvgTitle: "BtcTurk MCP Sunucusu Mimarisi",
+          archSvgDesc: "Yapay zeka ajan istemcilerinin JSON-RPC stdio ile Node.js MCP sunucusuna, güvenlik/doğrulama katmanlarına ve doğrudan BtcTurk Global & Kripto HTTPS/WebSocket uç noktalarına bağlanan üç katmanlı mimarisi.",
           diagTier1Title: "1. AI Ajan Platformları ve Konteynerler",
           diagTier1Line1: "Claude Desktop (.mcpb) · Claude Code / Cowork · Antigravity · Gemini CLI · Cursor · VS Code",
           diagTier1Line2: "Codex CLI · Windsurf · Cline · Zed · Salt-okunur Alpine Docker (node:24-alpine)",
           diagTier2Title: "2. Yerel MCP Sunucusu (Sıfır Bağımlılıklı Node.js >= 20)",
           diagStdioTitle: "MCP Stdio Protokol Katmanı",
-          diagSurfaceTitle: "29 Araç · 3 Kaynak · 4 Prompt",
+          diagSurfaceTitle: "35 Araç · 3 Kaynak · 4 Prompt",
           diagBoxKeyTitle: "Keychain & Sınırlar",
           diagBoxKeySub: "OS Keychain / 0600 JSON",
           diagBoxValTitle: "BigInt Doğrulama",
@@ -1437,13 +1439,13 @@
           diagBoxAuthSub: "HMAC-SHA256 & X-Stamp",
           diagBoxRateTitle: "Hız Limiti & Hatalar",
           diagBoxRateSub: "3/500ms · 60/10s · İpuçları",
-          diagRestTitle: "REST İstemcisi (9 Public + 17 Private)",
+          diagRestTitle: "Çift Platformlu REST + Graph İstemcisi",
           diagRestSub: "server/client.mjs · Idempotency ID · Yalnızca GET 429 tekrarı",
           diagWsTitle: "Saf Node RFC 6455 TLS WebSocket",
           diagWsSub: "server/ws-client.mjs · HTTP/1.1 ALPN · Tip 114 / 151",
-          diagApiTitle: "BtcTurk Global REST API",
-          diagWssTitle: "BtcTurk Global WebSocket API",
-          archCaption: "API gizli anahtarları cihazından çıkmaz ve LLM bağlamına girmez: tüm istekler yerelde doğrulanıp imzalanarak doğrudan BtcTurk Global sunucularına gider.",
+          diagApiTitle: "BtcTurk Global & Kripto REST",
+          diagWssTitle: "BtcTurk Global & Kripto WebSocket",
+          archCaption: "API gizli anahtarları cihazından çıkmaz ve LLM bağlamına girmez: tüm istekler yerelde doğrulanıp imzalanarak doğrudan BtcTurk Global ve Kripto sunucularına gider.",
           whyHeading: "Neden Script veya Bağımsız CLI Yerine MCP Sunucusu?",
           whyIntro: "Yalnızca terminal erişimi olan kodlama ajanlarında bağımsız bir CLI + Skill ikilisi de çalışabilir. Ancak masaüstü ve IDE istemcilerinde paylaşılan, gerçek bakiyeyle çalışan bir borsa API'sinde MCP sunucusu beş kritik boşluğu kapatır:",
           whyCaption: "Prompt + Scriptler vs. Bağımsız CLI vs. MCP Sunucusu",
@@ -1479,9 +1481,9 @@
           copyBtn: "Kopyala",
           copiedBtn: "Kopyalandı",
           s2Heading: "3. İsteğe Bağlı: API Anahtarı Oluşturma ve İzin Grupları",
-          s2Intro: "Bakiye, açık emirler, al/sat veya private WebSocket için önce global.btcturk.com üzerinden giriş yap, ardından global.btcturk.com/account/api-access sayfasını aç.",
+          s2Intro: "Bakiye, açık emirler, al/sat veya private WebSocket için önce global.btcturk.com (Global) veya kripto.btcturk.com (Kripto) üzerinden giriş yap, ardından global.btcturk.com/account/api-access veya kripto.btcturk.com/hesap/api-erisimi sayfasını aç.",
           s2RedirectNote: "Giriş yapmadan önce API Erişim linkini açarsan giriş sonrasında ana sayfaya yönlendirilirsin. Giriş yaptıktan sonra linki tekrar aç.",
-          permCaption: "BtcTurk Global API Anahtarı İzin Grupları",
+          permCaption: "BtcTurk Global & Kripto API Anahtarı İzin Grupları",
           permCol1: "İzin Grubu",
           permCol2: "Endpoint'ler",
           permCol3: "Kullanım Amacı",
@@ -1508,16 +1510,16 @@
           statusCol1: "Katman",
           statusCol2: "Doğrulama Durumu",
           statusCol3: "Notlar",
-          st1: "Canlı doğrulandı (11/11 smoke + private bakiye/emir/WS 114)",
+          st1: "Canlı doğrulandı (Global & Kripto public REST + Graph + WS)",
           st1Note: "Gerçek bakiye ile canlı emir/çekim bilerek çalıştırılmadı",
-          st2: "Salt-okunur root olmayan konteynerde canlı doğrulandı",
-          st2Note: "28/28 birim testi + 11/11 public smoke + MCP stdio geçti",
+          st2: "Salt-okunur root olmayan konteyner paketi",
+          st2Note: "Çevrimdışı birim/entegrasyon testleri + MCP stdio uyumluluk",
           st3: "Paket ve manifest çevrimdışı doğrulandı; masaüstü UI denenmedi",
           st3Note: "PNG ikon ve user_config formu ile paketlendi",
           st4: "Manifestler ve kurulum aracı çevrimdışı test edildi; UI denenmedi",
           st4Note: "Hedef uygulamanı yeniden başlatarak araç keşfini doğrula",
           s5Heading: "6. Kritik İşlem Kuralları ve Sorun Giderme",
-          marketBuyWarn: "Market BUY emrinde quantity quote para birimi cinsindendir (denominatorScale, ör. BTCUSDT'de USDT). Market SELL ve tüm LIMIT emirlerde quantity baz varlıktır (numeratorScale, ör. BTC). Stop emirler (stoplimit, stopmarket) API tarafından 1134 koduyla reddedilir.",
+          marketBuyWarn: "Market/StopMarket BUY emrinde quantity quote para birimi cinsindendir (denominatorScale, ör. BTCUSDT'de USDT, BTCTRY'de TRY). Market/StopMarket SELL ve tüm LIMIT/STOPLIMIT emirlerde quantity baz varlıktır (numeratorScale, ör. BTC). Stop emirler (stoplimit, stopmarket ve stopPrice) yalnızca BtcTurk Kripto'da desteklenir; BtcTurk Global'de 1134 koduyla reddedilir.",
           acc1Title: "HTTP 401 Unauthorized — 5 adımlı kontrol listesi",
           acc1Item1: "X-PCK, X-Stamp ve X-Signature başlıklarının gönderildiğini doğrula (key ve secret aynı kaynaktan okunduğunda otomatik üretilir).",
           acc1Item2: "Sistem saatini NTP ile UTC'ye eşitle (geriye doğru varsayılan 5000 ms, BTCTURK_NONCE_MS ile en fazla 60000 ms; ileriye sabit 5000 ms).",
@@ -1529,17 +1531,17 @@
           err1122: "Bakiyenin bir kısmı açık emirlerde kilitli.",
           err1123: "Fiyat * miktar paritenin minExchangeValue değerinin altında.",
           errScale: "Fiyat denominatorScale veya miktar numeratorScale sınırını aşıyor (market alımda denominatorScale).",
-          err1134: "Emir yöntemi paritede desteklenmiyor veya API üzerinden stop emir denendi.",
+          err1134: "Emir yöntemi paritede desteklenmiyor veya BtcTurk Global'de stop emir denendi (stop emirler platform=\"kripto\" gerektirir).",
           errPriceFilter: "Limit alım fiyatı filters[].maxPrice üstünde veya limit satım filters[].minPrice altında.",
           err1246: "newOrderClientId son 24 saatte tekrar kullanıldı; tekrar denemeden önce data.id veya Open/All Orders kontrol et.",
           err8018: "Hız limiti aşıldı (500 ms'de 3, 10 sn'de 60 istek); Retry-After saniyesi kadar bekle.",
           acc3Title: "WebSocket ve toplu iptal ayrıntıları",
-          quirk1: "WebSocket yalnızca HTTP/1.1 ALPN üzerinden wss://ws.global.btcturk.com adresine bağlanır; giriş cevabı 115 değil 114 tipindedir.",
+          quirk1: "WebSocket yalnızca HTTP/1.1 ALPN üzerinden wss://ws.global.btcturk.com (Global) veya wss://ws-feed-pro.btcturk.com (Kripto) adresine bağlanır; giriş cevabı 115 değil 114 tipindedir.",
           quirk2: "423 (User Trade) mesajının payload nesnesi içinde type alanı yoktur ve id 19 haneli metindir.",
           quirk3: "201 (Balance Updated) payload'ı opaktır — güncel değerler için btcturk_get_balances çağır.",
           quirk4: "451/452 mesajlarında numLeft kalan baz miktar, denomLeft ise toplam quote tutarıdır (kalan değil).",
           quirk5: "DELETE /api/v1/order (toplu iptal) atomik değildir; kısmi hatada HTTP 200 ile success: false ve data.uncancelledOrders dönebilir.",
-          promptExample: "BtcTurk Global bağlantı durumumu kontrol et (btcturk_account_status), BTCUSDT fiyatını getir ve emir göndermeden btcturk_validate_order ile 15 USDT'lik market alım emrini doğrula."
+          promptExample: "BtcTurk bağlantı durumumu kontrol et (btcturk_account_status), Global'de BTCUSDT ve Kripto'da BTCTRY fiyatını getir, ardından emir göndermeden btcturk_validate_order ile 15 USDT'lik market alım emrini doğrula."
         }
       };
 
@@ -1592,7 +1594,7 @@
       function updateCommands() {
         const platformEl = document.querySelector('input[name="platform"]:checked');
         const platform = platformEl ? platformEl.value : 'claude-code';
-        const repoPath = repoInput.value.trim() || '/path/to/btcturk-global-mcp';
+        const repoPath = repoInput.value.trim() || '/path/to/btcturk-mcp';
         const cap = capInput.value.trim();
         const readOnly = readOnlyCheck.checked;
         const noKeychain = noKeychainCheck.checked;
@@ -1606,9 +1608,11 @@
           const dockerEnvNote = currentLang === 'tr'
             ? '# Docker konteynerinde keyler ortam değişkeni olarak geçirilir:'
             : '# In Docker, pass API credentials via environment variables:';
-          outConfigure.textContent = `${dockerEnvNote}\nexport BTCTURK_API_KEY="YOUR_API_PUBLIC_KEY"\nexport BTCTURK_API_SECRET="YOUR_API_SECRET"`;
+          outConfigure.textContent = `${dockerEnvNote}\nexport BTCTURK_PLATFORM="global"\nexport BTCTURK_API_KEY="YOUR_GLOBAL_PUBLIC_KEY"\nexport BTCTURK_API_SECRET="YOUR_GLOBAL_SECRET"\nexport BTCTURK_KRIPTO_API_KEY="YOUR_KRIPTO_PUBLIC_KEY"\nexport BTCTURK_KRIPTO_API_SECRET="YOUR_KRIPTO_SECRET"`;
         } else {
-          outConfigure.textContent = `cd ${shellQuote(repoPath)}\nnode ./bin/install.mjs ${cfgFlags.join(' ')}`;
+          const globalCmd = `node ./bin/install.mjs ${['--configure', '--platform global', ...cfgFlags.slice(1)].join(' ')}`;
+          const kriptoCmd = `node ./bin/install.mjs ${['--configure', '--platform kripto', ...cfgFlags.slice(1)].join(' ')}`;
+          outConfigure.textContent = `cd ${shellQuote(repoPath)}\n${globalCmd}\n# Optional BtcTurk Kripto:\n${kriptoCmd}`;
         }
 
         if (platform === 'claude-code') {
@@ -1620,24 +1624,27 @@
           const note = currentLang === 'tr'
             ? '# Tek tık .mcpb paketini oluştur ve aç (veya config dosyasına yaz):'
             : '# Build and open the one-click .mcpb bundle (or write config JSON):';
-          outInstall.textContent = `cd ${shellQuote(repoPath)}\nnpm run pack:mcpb && open ./dist/btcturk-global.mcpb\n# OR:\nnode ./bin/install.mjs --target claude-desktop`;
+          outInstall.textContent = `cd ${shellQuote(repoPath)}\nnpm run pack:mcpb && open ./dist/btcturk-mcp.mcpb\n# OR:\nnode ./bin/install.mjs --target claude-desktop`;
         } else if (platform === 'gemini') {
-          outInstall.textContent = `gemini extensions install https://github.com/BurakB/btcturk-global-mcp\n# OR (local):\ngemini extensions install ${shellQuote(repoPath)}\ncd ${shellQuote(repoPath)} && node ./bin/install.mjs --target gemini`;
+          outInstall.textContent = `gemini extensions install https://github.com/BurakB/btcturk-mcp\n# OR (local):\ngemini extensions install ${shellQuote(repoPath)}\ncd ${shellQuote(repoPath)} && node ./bin/install.mjs --target gemini`;
         } else if (platform === 'docker') {
           const envLines = [
+            '-e BTCTURK_PLATFORM=global',
             '-e BTCTURK_API_KEY',
             '-e BTCTURK_API_SECRET',
+            '-e BTCTURK_KRIPTO_API_KEY',
+            '-e BTCTURK_KRIPTO_API_SECRET',
             ...(readOnly ? ['-e BTCTURK_ALLOW_TRADING=false'] : []),
             ...(cap ? [`-e BTCTURK_MAX_ORDER_NOTIONAL=${shellQuote(cap)}`] : [])
           ];
-          outInstall.textContent = `cd ${shellQuote(repoPath)}\nnpm run docker:build\ndocker run -i --rm --read-only \\\n  ${envLines.join(' \\\n  ')} \\\n  btcturk-global-mcp:latest`;
+          outInstall.textContent = `cd ${shellQuote(repoPath)}\nnpm run docker:build\ndocker run -i --rm --read-only \\\n  ${envLines.join(' \\\n  ')} \\\n  btcturk-mcp:latest`;
         } else {
           outInstall.textContent = `cd ${shellQuote(repoPath)}\nnode ./bin/install.mjs --target ${platform}`;
         }
 
         outVerify.textContent = platform === 'docker'
           ? `cd ${shellQuote(repoPath)}\nnpm run docker:smoke`
-          : `cd ${shellQuote(repoPath)}\nnpm test && npm run smoke -- --ws`;
+          : `cd ${shellQuote(repoPath)}\nnpm test && npm run smoke -- --platform=both --ws`;
 
         outPrompt.textContent = I18N[currentLang].promptExample;
       }

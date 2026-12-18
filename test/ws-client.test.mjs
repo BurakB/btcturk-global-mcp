@@ -412,6 +412,15 @@ test('Security: enforces RFC 6455 §5.1 / §5.2 by rejecting server-masked frame
   // decodeWsMessage rejects prototype-pollution payloads in WS messages.
   assert.equal(decodeWsMessage('[402,{"__proto__":{"polluted":true}}]'), null);
   assert.equal(decodeWsMessage('[402,{"constructor":{"prototype":{"polluted":true}}}]'), null);
+
+  // Kripto message types 428 (tradingView) and 453 (orderUpdated) decode cleanly
+  const tvMsg = decodeWsMessage('[428,{"pair":"BTCTRY","resolution":"60","close":"3100000"}]');
+  assert.equal(tvMsg?.type, 428);
+  assert.equal(tvMsg?.name, 'tradingView');
+
+  const updMsg = decodeWsMessage('[453,{"id":123,"status":"Partial"}]');
+  assert.equal(updMsg?.type, 453);
+  assert.equal(updMsg?.name, 'orderUpdated');
 });
 
 test('Security: strictly verifies Sec-WebSocket-Accept, rejects duplicate/unsolicited 101 headers, and caps handshake header size', async () => {

@@ -279,7 +279,7 @@ function validateAntigravityBundle(bundleRoot, { expectSelfContainedAbsoluteEntr
   assert.match(manifest.name, KEBAB_NAME_RE, 'plugin.json name must be lowercase kebab-case (1-64 chars)');
   assert.equal(manifest.name.endsWith('-'), false);
   assert.equal(manifest.name.includes('--'), false);
-  assert.equal(manifest.name, 'btcturk-global');
+  assert.equal(manifest.name, 'btcturk-mcp');
 
   assert.equal(typeof manifest.description, 'string');
   assert.ok(manifest.description.trim().length >= 20, 'plugin.json description must be meaningful');
@@ -479,7 +479,7 @@ function validateAntigravityBundle(bundleRoot, { expectSelfContainedAbsoluteEntr
   // Antigravity tool prefix budget: mcp_<plugin>_<server>_<tool> <= 64 characters
   const toolsSrc = fs.readFileSync(path.join(bundleRoot, 'server', 'tools.mjs'), 'utf8');
   const toolNames = [...toolsSrc.matchAll(/name:\s*'(btcturk_[a-z0-9_]+)'/g)].map((m) => m[1]);
-  assert.ok(toolNames.length >= 29, `Expected at least 29 tools in server/tools.mjs, found ${toolNames.length}`);
+  assert.ok(toolNames.length >= 35, `Expected at least 35 tools in server/tools.mjs, found ${toolNames.length}`);
   for (const sName of new Set([...serverNames, ...specServerNames])) {
     for (const toolName of toolNames) {
       const qualified = `mcp_${manifest.name}_${sName}_${toolName}`;
@@ -554,8 +554,8 @@ test('Google Antigravity self-contained bundle from bin/install.mjs --target ant
       }
     );
 
-    const bundleDir = path.join(tmpHome, '.gemini', 'config', 'plugins', 'btcturk-global');
-    assert.ok(fs.existsSync(bundleDir), 'Antigravity installer must create ~/.gemini/config/plugins/btcturk-global');
+    const bundleDir = path.join(tmpHome, '.gemini', 'config', 'plugins', 'btcturk-mcp');
+    assert.ok(fs.existsSync(bundleDir), 'Antigravity installer must create ~/.gemini/config/plugins/btcturk-mcp');
     assert.ok(fs.existsSync(path.join(bundleDir, 'package.json')), 'Installed bundle must include package.json for ESM');
     assert.equal(
       fs.existsSync(path.join(tmpHome, '.gemini', 'config', 'config.json')),
@@ -585,7 +585,7 @@ test('Agent Skills (agentskills.io + Antigravity) validation passes for every di
     validatedNames.add(fields.name);
   }
 
-  for (const requiredSkill of ['btcturk-global-trading', 'btcturk-global-market-analysis', 'btcturk-global-setup']) {
+  for (const requiredSkill of ['btcturk-trading', 'btcturk-market-analysis', 'btcturk-setup']) {
     assert.ok(validatedNames.has(requiredSkill), `Expected required skill "${requiredSkill}"`);
   }
 });
@@ -612,7 +612,7 @@ test('Google Gemini CLI gemini-extension.json and GEMINI.md conform to official 
   assert.match(ext.name, KEBAB_NAME_RE);
   assert.equal(ext.name.endsWith('-'), false);
   assert.equal(ext.name.includes('--'), false);
-  assert.equal(ext.name, 'btcturk-global');
+  assert.equal(ext.name, 'btcturk-mcp');
 
   assert.equal(typeof ext.version, 'string');
   assert.match(ext.version, SEMVER_RE);
@@ -629,7 +629,7 @@ test('Google Gemini CLI gemini-extension.json and GEMINI.md conform to official 
   assert.ok(geminiMdBuf.length > 0, 'GEMINI.md must not be empty');
   assert.ok(geminiMdBuf.length <= MAX_RULE_BYTES, `GEMINI.md exceeds ${MAX_RULE_BYTES}-byte rule limit`);
   const geminiMdText = geminiMdBuf.toString('utf8');
-  assert.match(geminiMdText, /btcturk-global/);
+  assert.match(geminiMdText, /btcturk-mcp/);
   assert.match(geminiMdText, /btcturk_validate_order/);
 
   // settings[] schema & sensitive flags
@@ -665,8 +665,8 @@ test('Google Gemini CLI gemini-extension.json and GEMINI.md conform to official 
     ext.mcpServers && typeof ext.mcpServers === 'object' && !Array.isArray(ext.mcpServers),
     'gemini-extension.json must define mcpServers object'
   );
-  const server = ext.mcpServers['btcturk-global'];
-  assert.ok(server && typeof server === 'object', 'gemini-extension.json must define mcpServers["btcturk-global"]');
+  const server = ext.mcpServers['btcturk-mcp'];
+  assert.ok(server && typeof server === 'object', 'gemini-extension.json must define mcpServers["btcturk-mcp"]');
   assert.equal(server.command, 'node');
   assert.ok(Array.isArray(server.args) && server.args.length === 1);
   assert.equal(server.args[0], '${extensionPath}/server/index.mjs');
@@ -687,7 +687,7 @@ test('All documented env vars across gemini-extension.json, setup skill, and rul
   const geminiEnvVars = new Set(geminiExt.settings.map((s) => s.envVar));
 
   const setupSkillText = fs.readFileSync(
-    path.join(REPO_ROOT, 'skills', 'btcturk-global-setup', 'SKILL.md'),
+    path.join(REPO_ROOT, 'skills', 'btcturk-setup', 'SKILL.md'),
     'utf8'
   );
   const setupEnvVars = new Set([...setupSkillText.matchAll(/\b(BTCTURK_[A-Z0-9_]+)\b/g)].map((m) => m[1]));
@@ -704,7 +704,7 @@ test('All documented env vars across gemini-extension.json, setup skill, and rul
   for (const envVar of setupEnvVars) {
     assert.ok(
       supportedEnvVars.has(envVar),
-      `skills/btcturk-global-setup/SKILL.md documents "${envVar}", which is not read by server/config.mjs`
+      `skills/btcturk-setup/SKILL.md documents "${envVar}", which is not read by server/config.mjs`
     );
   }
   for (const envVar of rulesEnvVars) {
@@ -724,7 +724,7 @@ test('All documented env vars across gemini-extension.json, setup skill, and rul
   for (const envVar of requiredCoreVars) {
     assert.ok(supportedEnvVars.has(envVar), `server/config.mjs must support ${envVar}`);
     assert.ok(geminiEnvVars.has(envVar), `gemini-extension.json must expose ${envVar}`);
-    assert.ok(setupEnvVars.has(envVar), `skills/btcturk-global-setup/SKILL.md must document ${envVar}`);
+    assert.ok(setupEnvVars.has(envVar), `skills/btcturk-setup/SKILL.md must document ${envVar}`);
   }
 
   // Runtime check: verify loadConfig honors every envVar exposed in gemini-extension.json

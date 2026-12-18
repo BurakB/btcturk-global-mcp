@@ -11,16 +11,30 @@
       "type": "promptString",
       "description": "BtcTurk Global API Secret (Base64 HMAC secret, optional for public market data)",
       "password": true
+    },
+    {
+      "id": "btcturkKriptoApiKey",
+      "type": "promptString",
+      "description": "BtcTurk Kripto API Public Key (X-PCK, optional for public market data)",
+      "password": false
+    },
+    {
+      "id": "btcturkKriptoApiSecret",
+      "type": "promptString",
+      "description": "BtcTurk Kripto API Secret (Base64 HMAC secret, optional for public market data)",
+      "password": true
     }
   ],
   "servers": {
-    "btcturk-global": {
+    "btcturk-mcp": {
       "type": "stdio",
       "command": "node",
       "args": ["${workspaceFolder}/server/index.mjs"],
       "env": {
         "BTCTURK_API_KEY": "${input:btcturkApiKey}",
-        "BTCTURK_API_SECRET": "${input:btcturkApiSecret}"
+        "BTCTURK_API_SECRET": "${input:btcturkApiSecret}",
+        "BTCTURK_KRIPTO_API_KEY": "${input:btcturkKriptoApiKey}",
+        "BTCTURK_KRIPTO_API_SECRET": "${input:btcturkKriptoApiSecret}"
       }
     }
   }

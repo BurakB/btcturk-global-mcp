@@ -432,8 +432,8 @@ test('Claude Code / Cowork: .claude-plugin/plugin.json and marketplace.json conf
 test('Claude Code / Cowork: .mcp.json uses valid ${CLAUDE_PLUGIN_ROOT} and ${VAR:-} fallback syntax', () => {
   const mcp = readJson('.mcp.json');
   assert.ok(mcp.mcpServers && typeof mcp.mcpServers === 'object');
-  const srv = mcp.mcpServers['btcturk-global'];
-  assert.ok(srv && typeof srv === 'object', '.mcp.json must define mcpServers["btcturk-global"]');
+  const srv = mcp.mcpServers['btcturk-mcp'];
+  assert.ok(srv && typeof srv === 'object', '.mcp.json must define mcpServers["btcturk-mcp"]');
   assert.equal(srv.command, 'node');
   assert.ok(Array.isArray(srv.args) && srv.args.length === 1);
 
@@ -444,8 +444,11 @@ test('Claude Code / Cowork: .mcp.json uses valid ${CLAUDE_PLUGIN_ROOT} and ${VAR
 
   assert.ok(srv.env && typeof srv.env === 'object');
   const expectedEnvDefaults = {
+    BTCTURK_PLATFORM: 'global',
     BTCTURK_API_KEY: '',
     BTCTURK_API_SECRET: '',
+    BTCTURK_KRIPTO_API_KEY: '',
+    BTCTURK_KRIPTO_API_SECRET: '',
     BTCTURK_ALLOW_TRADING: 'true',
     BTCTURK_ALLOW_WITHDRAWALS: 'false',
     BTCTURK_MAX_ORDER_NOTIONAL: ''
@@ -476,8 +479,9 @@ test('Claude Code / Cowork: CLAUDE.md, commands/*.md, and agents/btcturk-trader.
   assert.ok(fs.existsSync(claudeMdPath), 'CLAUDE.md must exist');
   const claudeMd = fs.readFileSync(claudeMdPath, 'utf8');
   assert.ok(claudeMd.trim().length > 100, 'CLAUDE.md must contain substantive instructions');
-  assert.match(claudeMd, /skills\/btcturk-global-\*/);
+  assert.match(claudeMd, /skills\/btcturk-\*/);
   assert.match(claudeMd, /https:\/\/global\.btcturk\.com\/apidoc\/llms-full\.txt/);
+  assert.match(claudeMd, /https:\/\/docs\.btcturk\.com/);
   assert.match(claudeMd, /btcturk_validate_order/);
   assert.match(claudeMd, /denominatorScale/);
   assert.match(claudeMd, /1134 ORDER_METHOD_NOT_SUPPORTED/);
@@ -486,8 +490,8 @@ test('Claude Code / Cowork: CLAUDE.md, commands/*.md, and agents/btcturk-trader.
   assert.ok(fs.existsSync(path.join(REPO_ROOT, 'bin', 'install.mjs')), 'CLAUDE.md referenced bin/install.mjs must exist');
   const skillDirs = fs
     .readdirSync(path.join(REPO_ROOT, 'skills'), { withFileTypes: true })
-    .filter((d) => d.isDirectory() && d.name.startsWith('btcturk-global-'));
-  assert.ok(skillDirs.length >= 3, 'CLAUDE.md referenced skills/btcturk-global-* directories must exist');
+    .filter((d) => d.isDirectory() && d.name.startsWith('btcturk-'));
+  assert.ok(skillDirs.length >= 3, 'CLAUDE.md referenced skills/btcturk-* directories must exist');
   for (const dir of skillDirs) {
     assert.ok(fs.existsSync(path.join(REPO_ROOT, 'skills', dir.name, 'SKILL.md')));
   }
@@ -667,7 +671,7 @@ test('MCPB v0.3: manifest.json strictly conforms to mcpb-manifest-v0.3 schema, p
 test('MCPB v0.3: temp packMcpb archive contains manifest.json, package.json, valid PNG icon, server/index.mjs, and every local server/*.mjs import', () => {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'btcturk-mcpb-val-'));
   try {
-    const outFile = path.join(tmpDir, 'btcturk-global.mcpb');
+    const outFile = path.join(tmpDir, 'btcturk-mcp.mcpb');
     const packed = packMcpb(outFile);
     assert.ok(fs.existsSync(outFile), 'packMcpb must write temp .mcpb archive');
 
@@ -753,7 +757,7 @@ test('MCP Conformance: initialize negotiates all 4 supported protocol versions a
       });
       assert.equal(res.error, undefined, `initialize failed for ${version}`);
       assert.equal(res.result.protocolVersion, version, `Server must negotiate requested supported version ${version}`);
-      assert.equal(res.result.serverInfo.name, 'btcturk-global-mcp');
+      assert.equal(res.result.serverInfo.name, 'btcturk-mcp');
       assert.equal(res.result.serverInfo.version, pkgVersion);
       assert.ok(res.result.capabilities && typeof res.result.capabilities === 'object');
       assert.ok('tools' in res.result.capabilities);
@@ -801,18 +805,19 @@ test('MCP Conformance: live tools/list, resources/list+read, prompts/list+get, p
     assert.equal(initRes.result.protocolVersion, '2025-11-25');
     srv.send({ jsonrpc: '2.0', method: 'notifications/initialized' });
 
-    // 1. Validate ALL 29 tools from tools/list
+    // 1. Validate ALL 35 tools from tools/list
     const toolsRes = await srv.request({ jsonrpc: '2.0', id: 2, method: 'tools/list' });
     const tools = toolsRes.result?.tools;
     assert.ok(Array.isArray(tools));
-    assert.equal(tools.length, 29, `Expected exactly 29 MCP tools, got ${tools.length}`);
+    assert.equal(tools.length, 35, `Expected exactly 35 MCP tools, got ${tools.length}`);
 
     const seenToolNames = new Set();
     const expectedMutatingTools = new Set([
       'btcturk_submit_order',
       'btcturk_cancel_order',
       'btcturk_cancel_multiple_orders',
-      'btcturk_create_crypto_withdrawal'
+      'btcturk_create_crypto_withdrawal',
+      'btcturk_confirm_crypto_deposit_declaration'
     ]);
 
     for (const tool of tools) {
@@ -884,6 +889,7 @@ test('MCP Conformance: live tools/list, resources/list+read, prompts/list+get, p
     assert.equal(prompts.length, 4, `Expected exactly 4 MCP prompts, got ${prompts.length}`);
 
     const samplePromptArgs = {
+      platform: 'kripto',
       pairSymbol: 'ETHUSDT',
       orderType: 'buy',
       quantity: '0.1',

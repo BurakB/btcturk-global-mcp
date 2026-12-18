@@ -348,11 +348,11 @@ test('Cursor plugin.json & marketplace.json strictly satisfy official cursor/plu
   }
 });
 
-test('Cursor .cursor/mcp.json and .cursor/rules/btcturk-global.mdc satisfy official Cursor formats', () => {
+test('Cursor .cursor/mcp.json and .cursor/rules/btcturk.mdc satisfy official Cursor formats', () => {
   const cursorMcp = readJson('.cursor/mcp.json');
   assert.ok(cursorMcp.mcpServers && typeof cursorMcp.mcpServers === 'object', '.cursor/mcp.json must declare mcpServers');
-  const server = cursorMcp.mcpServers['btcturk-global'];
-  assert.ok(server, '.cursor/mcp.json must configure btcturk-global');
+  const server = cursorMcp.mcpServers['btcturk-mcp'];
+  assert.ok(server, '.cursor/mcp.json must configure btcturk-mcp');
   assert.equal(server.command, 'node');
   assert.ok(Array.isArray(server.args) && server.args.length === 1);
   const resolvedEntry = path.resolve(REPO_ROOT, server.args[0]);
@@ -369,10 +369,10 @@ test('Cursor .cursor/mcp.json and .cursor/rules/btcturk-global.mdc satisfy offic
     );
   }
 
-  const ruleRaw = fs.readFileSync(path.join(REPO_ROOT, '.cursor', 'rules', 'btcturk-global.mdc'), 'utf8');
+  const ruleRaw = fs.readFileSync(path.join(REPO_ROOT, '.cursor', 'rules', 'btcturk.mdc'), 'utf8');
   const { frontmatter, body } = parseMdcRule(ruleRaw);
   const allowedMdcKeys = new Set(['description', 'globs', 'alwaysApply']);
-  assertAllowedKeys(frontmatter, allowedMdcKeys, '.cursor/rules/btcturk-global.mdc frontmatter');
+  assertAllowedKeys(frontmatter, allowedMdcKeys, '.cursor/rules/btcturk.mdc frontmatter');
   assert.equal(typeof frontmatter.description, 'string');
   assert.ok(frontmatter.description.trim().length > 0, 'MDC frontmatter description must be non-empty');
   assert.equal(typeof frontmatter.alwaysApply, 'boolean', 'MDC frontmatter alwaysApply must be boolean');
@@ -406,8 +406,8 @@ test('VS Code .vscode/mcp.json and GitHub Copilot plugin/marketplace/instruction
   assert.equal(vscodeMcp.mcpServers, undefined, '.vscode/mcp.json must use top-level "servers", not "mcpServers"');
   assert.ok(vscodeMcp.servers && typeof vscodeMcp.servers === 'object', '.vscode/mcp.json must declare top-level servers');
 
-  const server = vscodeMcp.servers['btcturk-global'];
-  assert.ok(server, '.vscode/mcp.json must declare servers["btcturk-global"]');
+  const server = vscodeMcp.servers['btcturk-mcp'];
+  assert.ok(server, '.vscode/mcp.json must declare servers["btcturk-mcp"]');
   assert.equal(server.type, 'stdio', 'VS Code local MCP server must specify type: "stdio"');
   assert.equal(server.command, 'node');
   assert.ok(Array.isArray(server.args) && server.args.length === 1);
@@ -489,12 +489,13 @@ test('VS Code .vscode/mcp.json and GitHub Copilot plugin/marketplace/instruction
   // 4. .github/copilot-instructions.md
   const copilotMd = fs.readFileSync(path.join(REPO_ROOT, '.github', 'copilot-instructions.md'), 'utf8');
   assert.ok(copilotMd.trim().length > 50, '.github/copilot-instructions.md must be non-empty');
-  assert.match(copilotMd, /btcturk-global/);
+  assert.match(copilotMd, /btcturk-mcp/);
   assert.match(copilotMd, /btcturk_validate_order/);
   assert.match(copilotMd, /global\.btcturk\.com\/apidoc\/llms-full\.txt/);
+  assert.match(copilotMd, /docs\.btcturk\.com/);
   assert.match(copilotMd, /denominatorScale/);
   assert.match(copilotMd, /numeratorScale/);
-  assert.match(copilotMd, /Stop orders are not supported/i);
+  assert.match(copilotMd, /not supported on BtcTurk Global/i);
 });
 
 test('OpenAI Codex .codex-plugin/plugin.json, AGENTS.md, and generated config.toml strictly satisfy Codex specs', () => {
@@ -527,8 +528,8 @@ test('OpenAI Codex .codex-plugin/plugin.json, AGENTS.md, and generated config.to
     const rawToml = fs.readFileSync(codexTomlPath, 'utf8');
     const parsed = parseCodexToml(rawToml);
 
-    const server = parsed.mcp_servers?.['btcturk-global'];
-    assert.ok(server, 'Parsed TOML must contain [mcp_servers.btcturk-global]');
+    const server = parsed.mcp_servers?.['btcturk-mcp'];
+    assert.ok(server, 'Parsed TOML must contain [mcp_servers.btcturk-mcp]');
     assert.equal(server.command, process.execPath, 'Codex TOML command must be executable node path');
     assert.ok(fs.existsSync(server.command), 'Codex TOML command path must exist');
     assert.deepEqual(server.args, [SERVER_ENTRY], 'Codex TOML args must point to server/index.mjs');
@@ -536,7 +537,7 @@ test('OpenAI Codex .codex-plugin/plugin.json, AGENTS.md, and generated config.to
     assert.equal(
       server.env?.BTCTURK_CREDENTIALS_FILE,
       customCreds,
-      'Codex TOML [mcp_servers.btcturk-global.env] must quote/preserve credentials path with spaces'
+      'Codex TOML [mcp_servers.btcturk-mcp.env] must quote/preserve credentials path with spaces'
     );
     assert.equal(server.env?.BTCTURK_API_SECRET, undefined, 'Codex TOML must never embed BTCTURK_API_SECRET');
 
@@ -546,8 +547,8 @@ test('OpenAI Codex .codex-plugin/plugin.json, AGENTS.md, and generated config.to
     runInstaller(['--target', 'codex', '--home-dir', tmpHome]);
 
     const reparsed = parseCodexToml(fs.readFileSync(codexTomlPath, 'utf8'));
-    assert.equal(reparsed.mcp_servers?.['btcturk-global']?.command, process.execPath);
-    assert.deepEqual(reparsed.mcp_servers?.['btcturk-global']?.args, [SERVER_ENTRY]);
+    assert.equal(reparsed.mcp_servers?.['btcturk-mcp']?.command, process.execPath);
+    assert.deepEqual(reparsed.mcp_servers?.['btcturk-mcp']?.args, [SERVER_ENTRY]);
     assert.equal(reparsed.mcp_servers?.other_tool?.command, 'python3');
     assert.deepEqual(reparsed.mcp_servers?.other_tool?.args, ['-m', 'other']);
   } finally {
@@ -642,8 +643,8 @@ test('Installer generates schema-compliant configs for Windsurf, Cline, Zed, Cur
         `${target.name} installer must preserve existing sibling servers`
       );
 
-      const entry = container['btcturk-global'];
-      assert.ok(entry && typeof entry === 'object', `${target.name} must define ${target.containerKey}["btcturk-global"]`);
+      const entry = container['btcturk-mcp'];
+      assert.ok(entry && typeof entry === 'object', `${target.name} must define ${target.containerKey}["btcturk-mcp"]`);
       assert.equal(typeof entry.command, 'string', `${target.name} command must be a flat string`);
       assert.equal(entry.command, process.execPath);
       assert.ok(fs.existsSync(entry.command), `${target.name} command binary must exist`);

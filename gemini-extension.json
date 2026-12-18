@@ -1,10 +1,16 @@
 {
   "$schema": "https://raw.githubusercontent.com/google-gemini/gemini-cli/main/packages/cli/schemas/gemini-extension.json",
-  "name": "btcturk-global",
-  "version": "0.9.3",
-  "description": "Unofficial community BtcTurk Global spot trading, market data, order management, and WebSocket integration via MCP.",
+  "name": "btcturk-mcp",
+  "version": "1.0.0",
+  "description": "Unofficial community BtcTurk Global & BtcTurk Kripto spot trading, market data, Klines, Travel Rule, order management, and WebSocket integration via MCP.",
   "contextFileName": "GEMINI.md",
   "settings": [
+    {
+      "name": "Default BtcTurk Platform",
+      "description": "Default platform ('global' or 'kripto'). Both platforms remain selectable per tool call.",
+      "envVar": "BTCTURK_PLATFORM",
+      "sensitive": false
+    },
     {
       "name": "BtcTurk Global API Public Key",
       "description": "Public API key (X-PCK) from https://global.btcturk.com/account/api-access. Leave blank for public market data only.",
@@ -13,8 +19,20 @@
     },
     {
       "name": "BtcTurk Global API Secret",
-      "description": "Base64-encoded private API secret for Authentication V1 HMAC-SHA256 signing.",
+      "description": "Base64-encoded Global private API secret for Authentication V1 HMAC-SHA256 signing.",
       "envVar": "BTCTURK_API_SECRET",
+      "sensitive": true
+    },
+    {
+      "name": "BtcTurk Kripto API Public Key",
+      "description": "Public API key (X-PCK) from https://kripto.btcturk.com/hesap/api-erisimi. Leave blank for public market data only.",
+      "envVar": "BTCTURK_KRIPTO_API_KEY",
+      "sensitive": false
+    },
+    {
+      "name": "BtcTurk Kripto API Secret",
+      "description": "Base64-encoded Kripto private API secret for Authentication V1 HMAC-SHA256 signing.",
+      "envVar": "BTCTURK_KRIPTO_API_SECRET",
       "sensitive": true
     },
     {
@@ -37,7 +55,7 @@
     }
   ],
   "mcpServers": {
-    "btcturk-global": {
+    "btcturk-mcp": {
       "command": "node",
       "args": ["${extensionPath}/server/index.mjs"]
     }

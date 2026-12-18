@@ -3,7 +3,7 @@ set -eu
 
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 APP_DIR=${APP_DIR:-$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)}
-TMP_MCPB="/tmp/btcturk-global-test-$$.mcpb"
+TMP_MCPB="/tmp/btcturk-mcp-test-$$.mcpb"
 
 cleanup() {
   rm -f "$TMP_MCPB"
@@ -23,7 +23,7 @@ node ./scripts/pack-mcpb.mjs --out "$TMP_MCPB"
 [ -s "$TMP_MCPB" ]
 
 echo "==> [4/5] Verifying CLI entrypoints"
-node ./bin/btcturk-global-mcp.mjs --version
+node ./bin/btcturk-mcp.mjs --version
 node ./bin/install.mjs --target print-config >/dev/null
 
 if [ "${RUN_LIVE_SMOKE:-0}" = "1" ]; then

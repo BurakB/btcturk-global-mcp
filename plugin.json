@@ -1,22 +1,23 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
-  "name": "btcturk-global",
-  "displayName": "BtcTurk Global Trading",
-  "version": "0.9.3",
-  "description": "Unofficial community plugin to trade spot markets, inspect order books, manage orders and balances, and stream WebSocket market/account events on BtcTurk Global.",
+  "name": "btcturk-mcp",
+  "displayName": "BtcTurk Trading & Market Data",
+  "version": "1.0.0",
+  "description": "Unofficial community plugin to trade spot markets, inspect order books and Klines, manage orders, balances, and Travel Rule declarations, and stream WebSocket events on BtcTurk Global and BtcTurk Kripto.",
   "author": {
     "name": "BurakB",
     "url": "https://github.com/BurakB"
   },
-  "homepage": "https://github.com/BurakB/btcturk-global-mcp",
+  "homepage": "https://github.com/BurakB/btcturk-mcp",
   "repository": {
     "type": "git",
-    "url": "https://github.com/BurakB/btcturk-global-mcp.git"
+    "url": "https://github.com/BurakB/btcturk-mcp.git"
   },
   "license": "MIT",
   "keywords": [
     "btcturk",
     "btcturk-global",
+    "btcturk-kripto",
     "crypto",
     "trading",
     "spot",
@@ -24,8 +25,8 @@
   ],
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
-    "Check my BtcTurk Global account status, balances, and open orders",
-    "Show the BTCUSDT ticker, order book spread, and pair trading limits",
+    "Check my BtcTurk Global and Kripto account status, balances, and open orders",
+    "Show the BTCTRY ticker, order book spread, and 1-hour Klines on BtcTurk Kripto",
     "Validate and dry-run a limit buy order on BTCUSDT before placing it"
   ]
 }

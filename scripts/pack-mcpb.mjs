@@ -117,7 +117,7 @@ export function buildZipBuffer(entries) {
   return Buffer.concat([...localChunks, centralDirBuf, eocd]);
 }
 
-export function packMcpb(outputPath = path.join(REPO_ROOT, 'dist', 'btcturk-global.mcpb')) {
+export function packMcpb(outputPath = path.join(REPO_ROOT, 'dist', 'btcturk-mcp.mcpb')) {
   const files = collectFiles([
     'manifest.json',
     'package.json',
@@ -126,7 +126,7 @@ export function packMcpb(outputPath = path.join(REPO_ROOT, 'dist', 'btcturk-glob
     'assets',
     'server',
     'skills',
-    'bin/btcturk-global-mcp.mjs'
+    'bin/btcturk-mcp.mjs'
   ]);
   const zipBuf = buildZipBuffer(files);
   fs.mkdirSync(path.dirname(outputPath), { recursive: true });

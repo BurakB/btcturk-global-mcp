@@ -3,7 +3,7 @@ services:
     build:
       context: .
       target: runtime
-    image: btcturk-global-mcp:latest
+    image: btcturk-mcp:latest
     stdin_open: true
     read_only: true
     cap_drop:
@@ -15,8 +15,11 @@ services:
     tmpfs:
       - /tmp:rw,noexec,nosuid
     environment:
+      BTCTURK_PLATFORM: ${BTCTURK_PLATFORM:-global}
       BTCTURK_API_KEY: ${BTCTURK_API_KEY:-}
       BTCTURK_API_SECRET: ${BTCTURK_API_SECRET:-}
+      BTCTURK_KRIPTO_API_KEY: ${BTCTURK_KRIPTO_API_KEY:-}
+      BTCTURK_KRIPTO_API_SECRET: ${BTCTURK_KRIPTO_API_SECRET:-}
       BTCTURK_ALLOW_TRADING: ${BTCTURK_ALLOW_TRADING:-true}
       BTCTURK_ALLOW_WITHDRAWALS: ${BTCTURK_ALLOW_WITHDRAWALS:-false}
       BTCTURK_MAX_ORDER_NOTIONAL: ${BTCTURK_MAX_ORDER_NOTIONAL:-}
@@ -27,7 +30,7 @@ services:
     build:
       context: .
       target: test
-    image: btcturk-global-mcp:test
+    image: btcturk-mcp:test
     read_only: true
     cap_drop:
       - ALL

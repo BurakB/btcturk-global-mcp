@@ -1,0 +1,14 @@
+---
+description: BtcTurk Global and BtcTurk Kripto API trading rules, scale validation, and safety guidelines
+globs:
+alwaysApply: true
+---
+
+# BtcTurk API Rules (Global & Kripto)
+
+- Treat `https://global.btcturk.com/apidoc/llms-full.txt` (Global) and `https://docs.btcturk.com` (Kripto) as the single sources of truth; never invent endpoints, parameters, or error codes.
+- Always run `btcturk_validate_order` or `dryRun: true` before submitting live orders, and confirm with the user before financial mutations or Travel Rule deposit confirmations.
+- Market/StopMarket BUY `quantity` uses quote currency (`denominatorScale`); market/stopmarket SELL, LIMIT, and STOPLIMIT orders use base currency (`numeratorScale`).
+- Stop orders (`stoplimit`, `stopmarket` with `stopPrice`) are supported on **Kripto** only and rejected on **Global** (`1134 ORDER_METHOD_NOT_SUPPORTED`).
+- Kripto Graph API (`/v1/klines/history`, `/v1/ohlcs`) expects Unix timestamps in **seconds**, not milliseconds.
+- Never log or expose `BTCTURK_API_SECRET` or `BTCTURK_KRIPTO_API_SECRET`.

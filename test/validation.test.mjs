@@ -9,6 +9,7 @@ import {
   normalizeDecimalString,
   parseDecimalToBigInt,
   toPlainDecimalString,
+  validateDepositDeclarationInput,
   validateOrderInput,
   validateToolArguments,
   validateWithdrawalInput
@@ -405,4 +406,119 @@ test('validateToolArguments enforces strict JSON Schema types, bounds, additiona
       (err) => err.status === 400 && err.source === 'local' && err.code === 1000
     );
   }
+});
+
+test('validateOrderInput supports stop orders (stoplimit/stopmarket) on Kripto while keeping Global 1134 rejection', () => {
+  const kriptoPairInfo = {
+    id: 1,
+    name: 'BTCTRY',
+    status: 'TRADING',
+    numerator: 'BTC',
+    denominator: 'TRY',
+    numeratorScale: 8,
+    denominatorScale: 0,
+    filters: [{ filterType: 'PRICE_FILTER', minPrice: '1000000', maxPrice: '5000000', minExchangeValue: '100' }],
+    orderMethods: ['MARKET', 'LIMIT', 'STOPLIMIT', 'STOPMARKET'],
+    minimumLimitOrderPrice: 100000,
+    maximumLimitOrderPrice: 10000000
+  };
+
+  // Global still rejects stoplimit & stopmarket with 1134
+  assert.throws(
+    () =>
+      validateOrderInput(
+        { pairSymbol: 'BTCTRY', orderType: 'sell', orderMethod: 'stopmarket', quantity: '0.01', stopPrice: '3000000' },
+        kriptoPairInfo,
+        { platform: 'global' }
+      ),
+    (err) => err.code === 1134 && err.source === 'local'
+  );
+
+  // Kripto accepts stoplimit with valid price & stopPrice
+  const sl = validateOrderInput(
+    { pairSymbol: 'BTCTRY', orderType: 'buy', orderMethod: 'stoplimit', quantity: '0.0100', price: '3100000', stopPrice: '3050000' },
+    kriptoPairInfo,
+    { platform: 'kripto' }
+  );
+  assert.equal(sl.valid, true);
+  assert.equal(sl.platform, 'kripto');
+  assert.equal(sl.normalizedQuantity, '0.01');
+  assert.equal(sl.normalizedPrice, '3100000');
+  assert.equal(sl.normalizedStopPrice, '3050000');
+  assert.equal(sl.estimatedTotal, '31000');
+
+  // Kripto stopmarket BUY uses denominatorScale (quote TRY)
+  const smBuy = validateOrderInput(
+    { pairSymbol: 'BTCTRY', orderType: 'buy', orderMethod: 'stopmarket', quantity: '1000', stopPrice: '3050000' },
+    kriptoPairInfo,
+    { platform: 'kripto' }
+  );
+  assert.equal(smBuy.estimatedTotal, '1000');
+  assert.equal(smBuy.appliedRules.quantityAsset, 'TRY');
+
+  // Kripto stopPrice scale violation -> 1128
+  assert.throws(
+    () =>
+      validateOrderInput(
+        { pairSymbol: 'BTCTRY', orderType: 'sell', orderMethod: 'stopmarket', quantity: '0.01', stopPrice: '3050000.5' },
+        kriptoPairInfo,
+        { platform: 'kripto' }
+      ),
+    (err) => err.code === 1128 && err.source === 'local'
+  );
+});
+
+test('validateDepositDeclarationInput enforces exclusive exchangeId/exchangeOtherName and sender names', () => {
+  const validSelfEx = validateDepositDeclarationInput({
+    cryptoDepositDeclarationId: 42,
+    addressType: 'Exchange',
+    isSelfSender: true,
+    exchangeId: 5
+  });
+  assert.equal(validSelfEx.cryptoDepositDeclarationId, 42);
+  assert.equal(validSelfEx.exchangeId, 5);
+
+  const validThirdPartyWallet = validateDepositDeclarationInput({
+    cryptoDepositDeclarationId: 43,
+    addressType: 'IndividualWallet',
+    isSelfSender: false,
+    firstName: 'Ada',
+    lastName: 'Lovelace'
+  });
+  assert.equal(validThirdPartyWallet.firstName, 'Ada');
+
+  // Both exchangeId and exchangeOtherName -> reject
+  assert.throws(
+    () =>
+      validateDepositDeclarationInput({
+        cryptoDepositDeclarationId: 44,
+        addressType: 'Exchange',
+        isSelfSender: true,
+        exchangeId: 5,
+        exchangeOtherName: 'Other'
+      }),
+    (err) => err.status === 400 && err.source === 'local'
+  );
+
+  // Neither exchangeId nor exchangeOtherName -> reject
+  assert.throws(
+    () =>
+      validateDepositDeclarationInput({
+        cryptoDepositDeclarationId: 45,
+        addressType: 'Exchange',
+        isSelfSender: true
+      }),
+    (err) => err.status === 400 && err.source === 'local'
+  );
+
+  // isSelfSender=false without firstName/lastName -> reject
+  assert.throws(
+    () =>
+      validateDepositDeclarationInput({
+        cryptoDepositDeclarationId: 46,
+        addressType: 'IndividualWallet',
+        isSelfSender: false
+      }),
+    (err) => err.status === 400 && err.source === 'local'
+  );
 });
